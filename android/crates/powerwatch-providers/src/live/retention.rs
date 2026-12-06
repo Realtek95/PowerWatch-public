@@ -13,12 +13,12 @@ pub(super) fn display_gaps(
     queue: &Queue,
     checked: chrono::DateTime<chrono::Utc>,
 ) -> bool {
-    let Some(old) = previous.filter(|old| {
-        old.received_at <= checked
-            && old.address.id == address.id
-            && old.provider_id == address.provider_id
-            && old.address.queue.as_deref() == Some(queue.code.as_str())
-    }) else {
+    let Some(old) = previous
+        .filter(|old| {
+            old.received_at <= checked && old.address.id == address.id
+                && old.provider_id == address.provider_id
+                && old.address.queue.as_deref() == Some(queue.code.as_str())
+        }) else {
         return false;
     };
     let Some(day) = old
@@ -26,8 +26,7 @@ pub(super) fn display_gaps(
         .as_ref()
         .unwrap_or(&old.days)
         .iter()
-        .find(|day| day.date == result.day.date)
-    else {
+        .find(|day| day.date == result.day.date) else {
         return false;
     };
     let Some(proofs) = old.queue_provenance.as_ref().or(old.provenance.as_ref()) else {
@@ -51,8 +50,7 @@ pub(super) fn display_gaps(
             .day
             .intervals
             .iter()
-            .find(|i| i.start <= span[0] && i.end >= span[1])
-        else {
+            .find(|i| i.start <= span[0] && i.end >= span[1]) else {
             continue;
         };
         let mut evidence: Vec<_> = result
@@ -62,11 +60,14 @@ pub(super) fn display_gaps(
             .flat_map(|p| p.evidence.iter().cloned())
             .collect();
         let mut state = current.state;
-        if state == ScheduleState::Unknown
-            && evidence.is_empty()
-            && let Some(prior) = day.intervals.iter().find(|i| {
-                i.start <= span[0] && i.end >= span[1] && i.state != ScheduleState::Unknown
-            })
+        if state == ScheduleState::Unknown && evidence.is_empty()
+            && let Some(prior) = day
+                .intervals
+                .iter()
+                .find(|i| {
+                    i.start <= span[0] && i.end >= span[1]
+                        && i.state != ScheduleState::Unknown
+                })
         {
             let prior_evidence: Vec<_> = proofs
                 .iter()
@@ -86,16 +87,18 @@ pub(super) fn display_gaps(
                 kept = true;
             }
         }
-        intervals.push(ScheduleInterval {
-            start: span[0],
-            end: span[1],
-            state,
-        });
-        provenance.push(IntervalEvidence {
-            start: span[0],
-            end: span[1],
-            evidence,
-        });
+        intervals
+            .push(ScheduleInterval {
+                start: span[0],
+                end: span[1],
+                state,
+            });
+        provenance
+            .push(IntervalEvidence {
+                start: span[0],
+                end: span[1],
+                evidence,
+            });
     }
     if kept && let Ok(day) = normalize_day(result.day.date, &intervals) {
         result.day = day;

@@ -1,6 +1,6 @@
-use crate::{CoreError, time::day_bounds};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use crate::{CoreError, time::day_bounds};
 /// Optional source facts stay separate from any forecast of physical power.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -52,7 +52,8 @@ pub struct DaySchedule {
     pub date: NaiveDate,
     pub intervals: Vec<ScheduleInterval>,
 }
-/// The source which suspended the applicability of a published queue plan.
+/// An operator-wide warning or verified address emergency which limits a
+/// published queue plan's applicability without changing the plan itself.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanSuspension {
@@ -91,20 +92,18 @@ impl ScheduleSnapshot {
     /// Preserve real address overrides except on dates explicitly marked as
     /// emergency-suspended. Never synthesize a missing calendar from a notice.
     pub fn planned_days(&self) -> impl Iterator<Item = &DaySchedule> {
-        self.days.iter().map(|day| {
-            if self
-                .plan_suspensions
-                .iter()
-                .any(|notice| notice.date == day.date)
-            {
-                self.queue_days
-                    .as_ref()
-                    .and_then(|days| days.iter().find(|plan| plan.date == day.date))
-                    .unwrap_or(day)
-            } else {
-                day
-            }
-        })
+        self.days
+            .iter()
+            .map(|day| {
+                if self.plan_suspensions.iter().any(|notice| notice.date == day.date) {
+                    self.queue_days
+                        .as_ref()
+                        .and_then(|days| days.iter().find(|plan| plan.date == day.date))
+                        .unwrap_or(day)
+                } else {
+                    day
+                }
+            })
     }
 }
 /// Fill gaps with Unknown, reject overlaps, then merge equivalent neighbours.
@@ -162,8 +161,7 @@ pub fn normalize_day(
     })
 }
 fn push_merged(result: &mut Vec<ScheduleInterval>, item: ScheduleInterval) {
-    if let Some(last) = result.last_mut()
-        && last.end == item.start
+    if let Some(last) = result.last_mut() && last.end == item.start
         && last.state == item.state
     {
         last.end = item.end;

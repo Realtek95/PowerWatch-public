@@ -2,8 +2,7 @@
 //! domain decisions and deduplication stay in Rust, never in the WebView.
 use super::*;
 use jni::{
-    JNIEnv,
-    objects::{JClass, JString},
+    JNIEnv, objects::{JClass, JString},
     sys::{jlong, jstring},
 };
 use serde_json::{Value, json};
@@ -13,10 +12,11 @@ struct AndroidHandle(PluginHandle<tauri::Wry>);
 pub fn init() -> TauriPlugin<tauri::Wry> {
     Builder::new("powerwatch-background")
         .setup(|app, api| {
-            app.manage(AndroidHandle(api.register_android_plugin(
-                "ua.powerwatch.app",
-                "PowerWatchPlugin",
-            )?));
+            app.manage(
+                AndroidHandle(
+                    api.register_android_plugin("ua.powerwatch.app", "PowerWatchPlugin")?,
+                ),
+            );
             Ok(())
         })
         .build()
@@ -26,7 +26,9 @@ pub fn configure(
     path: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.clone();
-    let on_open = tauri::ipc::Channel::<Value>::new(move |body| {
+    let on_open = tauri::ipc::Channel::<
+        Value,
+    >::new(move |body| {
         let event = match body {
             tauri::ipc::InvokeResponseBody::Json(json) => {
                 let value = serde_json::from_str::<Value>(&json).unwrap_or(Value::Null);
@@ -43,10 +45,14 @@ pub fn configure(
         handle.emit(event, ())?;
         Ok(())
     });
-    app.state::<AndroidHandle>().0.run_mobile_plugin::<Value>(
-        "configure",
-        json!({ "databasePath" : path.to_string_lossy(), "onOpen" : on_open }),
-    )?;
+    app.state::<AndroidHandle>()
+        .0
+        .run_mobile_plugin::<
+            Value,
+        >(
+            "configure",
+            json!({ "databasePath" : path.to_string_lossy(), "onOpen" : on_open }),
+        )?;
     Ok(())
 }
 pub fn starts_in_settings(app: &tauri::AppHandle) -> Result<bool, CommandError> {
@@ -67,11 +73,13 @@ pub fn notification_state(app: &tauri::AppHandle) -> Result<Option<bool>, Comman
         .map_err(|_| CommandError {
             code: "platform_error",
         })?;
-    Ok(if value["pending"].as_bool() == Some(true) {
-        None
-    } else {
-        Some(value["allowed"].as_bool().unwrap_or(false))
-    })
+    Ok(
+        if value["pending"].as_bool() == Some(true) {
+            None
+        } else {
+            Some(value["allowed"].as_bool().unwrap_or(false))
+        },
+    )
 }
 pub fn notification_allowed(app: &tauri::AppHandle) -> Result<bool, CommandError> {
     Ok(notification_state(app)?.unwrap_or(false))
@@ -141,9 +149,11 @@ pub fn install_update(
     match result["status"].as_str() {
         Some("permission_required") => Ok("permission_required"),
         Some("installer_opened") => Ok("installer_opened"),
-        _ => Err(CommandError {
-            code: "update_signature",
-        }),
+        _ => {
+            Err(CommandError {
+                code: "update_signature",
+            })
+        }
     }
 }
 fn execute(
@@ -157,60 +167,69 @@ fn execute(
     let wall = DateTime::from_timestamp_millis(wall).ok_or("invalid wall time")?;
     let now = wall;
     let args: Value = serde_json::from_str(payload)?;
-    Ok(match operation {
-        "maintenance" => {
-            let _ = store.maintain(now);
-            if let Some(directory) = args["cacheDirectory"].as_str() {
-                let _ = powerwatch_updates::cache::prune_installers(
-                    &std::path::Path::new(directory).join("updates"),
-                    env!("CARGO_PKG_VERSION"),
-                    None,
-                    std::time::SystemTime::now(),
-                );
+    Ok(
+        match operation {
+            "maintenance" => {
+                let _ = store.maintain(now);
+                if let Some(directory) = args["cacheDirectory"].as_str() {
+                    let _ = powerwatch_updates::cache::prune_installers(
+                        &std::path::Path::new(directory).join("updates"),
+                        env!("CARGO_PKG_VERSION"),
+                        None,
+                        std::time::SystemTime::now(),
+                    );
+                }
+                Value::Null
             }
-            Value::Null
-        }
-        "request-refresh" => {
-            let book = store.load_book()?.state();
-            if let Some(id) = book.active_address_id {
-                store.request_manual_refresh(&id)?;
+            "request-refresh" => {
+                let book = store.load_book()?.state();
+                if let Some(id) = book.active_address_id {
+                    store.request_manual_refresh(&id)?;
+                }
+                json!(true)
             }
-            json!(true)
-        }
-        "manual-pending" => {
-            json!(
+            "manual-pending" => {
+                json!(
+                    store.setting::< String > ("manual_refresh_address") ? .is_some_and(|
+                    id | ! id.is_empty())
+                )
+            }
+            "widget" => {
+                serde_json::to_value(powerwatch_runtime::widget::project(&store, now)?)?
+            }
+            "inspect" => {
+                json!(
+                    { "polls" : store.poll_states() ?, "notifications" : store
+                    .notification_log() ?, "pending" : store.pending_notifications() ? }
+                )
+            }
+            "tick" => serde_json::to_value(powerwatch_runtime::tick(&mut store, wall)?)?,
+            "pending" => {
+                store.cancel_invalid_notification_plans(now)?;
+                json!({ "now" : now, "notifications" : store.pending_notifications() ? })
+            }
+            "claim" => {
+                serde_json::to_value(
+                    store
+                        .claim_notification(
+                            args["key"].as_str().ok_or("missing key")?,
+                            now,
+                            args["permission"].as_bool().unwrap_or(false),
+                        )?,
+                )?
+            }
+            "ack" => {
                 store
-                    .setting::<String>("manual_refresh_address")?
-                    .is_some_and(|id| !id.is_empty())
-            )
-        }
-        "widget" => serde_json::to_value(powerwatch_runtime::widget::project(&store, now)?)?,
-        "inspect" => {
-            json!(
-                { "polls" : store.poll_states() ?, "notifications" : store
-                .notification_log() ?, "pending" : store.pending_notifications() ? }
-            )
-        }
-        "tick" => serde_json::to_value(powerwatch_runtime::tick(&mut store, wall)?)?,
-        "pending" => {
-            store.cancel_invalid_notification_plans(now)?;
-            json!({ "now" : now, "notifications" : store.pending_notifications() ? })
-        }
-        "claim" => serde_json::to_value(store.claim_notification(
-            args["key"].as_str().ok_or("missing key")?,
-            now,
-            args["permission"].as_bool().unwrap_or(false),
-        )?)?,
-        "ack" => {
-            store.set_notification_state(
-                args["key"].as_str().ok_or("missing key")?,
-                "failed",
-                now,
-            )?;
-            Value::Null
-        }
-        _ => return Err("unknown native operation".into()),
-    })
+                    .set_notification_state(
+                        args["key"].as_str().ok_or("missing key")?,
+                        "failed",
+                        now,
+                    )?;
+                Value::Null
+            }
+            _ => return Err("unknown native operation".into()),
+        },
+    )
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ua_powerwatch_app_BackgroundBridge_nativeCall(
@@ -221,14 +240,14 @@ pub extern "system" fn Java_ua_powerwatch_app_BackgroundBridge_nativeCall(
     payload: JString<'_>,
     wall: jlong,
 ) -> jstring {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-        || -> Result<Value, Box<dyn std::error::Error>> {
+    let result = std::panic::catch_unwind(
+        std::panic::AssertUnwindSafe(|| -> Result<Value, Box<dyn std::error::Error>> {
             let path: String = env.get_string(&path)?.into();
             let operation: String = env.get_string(&operation)?.into();
             let payload: String = env.get_string(&payload)?.into();
             execute(&path, &operation, &payload, wall)
-        },
-    ));
+        }),
+    );
     let output = match result {
         Ok(Ok(value)) => json!({ "ok" : true, "value" : value }),
         _ => json!({ "ok" : false, "code" : "storage_error" }),

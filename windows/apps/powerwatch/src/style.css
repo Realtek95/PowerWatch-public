@@ -478,46 +478,57 @@ h2 > .icon {
   font-weight: 600;
 }
 .day-bands {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  margin: 4px 0 24px;
+  gap: 16px;
+  margin: 4px 0 28px;
+}
+.day-bands::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
 }
 .half-day {
   min-width: 0;
-  padding-right: 26px;
+  padding-right: 0;
 }
 .half-day + .half-day {
-  border-left: 1px solid var(--border);
-  padding-left: 25px;
-  padding-right: 25px;
+  padding-left: 0;
+  padding-right: 0;
 }
 .half-label {
   background: var(--subtle);
   border-radius: 10px;
-  font-size: 1rem;
+  font-size: 0.8125rem;
   font-weight: 700;
   text-align: center;
   padding: 5px 2px;
-  margin-left: 63px;
-  margin-bottom: 20px;
+  margin-left: 0;
+  margin-bottom: 18px;
   white-space: nowrap;
 }
 .band-body {
-  height: 270px;
+  height: 432px;
   position: relative;
   display: flex;
 }
 .ticks {
-  width: 63px;
+  width: 2.75rem;
   flex-shrink: 0;
   position: relative;
-  font-size: 0.875rem;
+  font-size: 0.6875rem;
   color: var(--muted);
 }
 .ticks span {
   position: absolute;
   left: 0;
-  right: 13px;
+  right: 9px;
   transform: translateY(-50%);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -528,34 +539,23 @@ h2 > .icon {
   height: 1px;
   width: 7px;
   background: #7b8491;
-  right: -11px;
+  right: -7px;
   top: 50%;
 }
 .track {
   position: relative;
-  flex: 1;
+  z-index: 1;
+  flex: 0 0 0.625rem;
   min-width: 0;
-  border-radius: 8px;
+  border-radius: 4px;
   background: var(--unknown);
-}
-.track::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    to bottom,
-    transparent 0,
-    transparent calc(100% / 6 - 4px),
-    var(--surface) calc(100% / 6 - 4px),
-    var(--surface) calc(100% / 6)
-  );
 }
 .segment {
   position: absolute;
   width: 100%;
   left: 0;
-  border-radius: 6px;
+  border-radius: 3px;
+  min-height: 1px;
   padding: 0;
   overflow: hidden;
 }
@@ -602,34 +602,156 @@ h2 > .icon {
 }
 .now-marker {
   position: absolute;
-  left: -11px;
+  left: 2.75rem;
   right: 0;
   height: 0;
   border-top: 2px solid var(--green);
-  z-index: 3;
+  z-index: 4;
   pointer-events: none;
 }
 .now-marker::after {
   content: "";
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   background: var(--surface);
   border: 2px solid var(--green);
   border-radius: 50%;
   position: absolute;
-  right: -5px;
-  top: -6px;
+  right: -4px;
+  top: -5px;
+}
+.now-marker::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: -1px;
+  width: 6px;
+  height: 1px;
+  background: var(--green);
 }
 .now-marker b {
   position: absolute;
-  right: -22px;
-  top: -26px;
-  background: var(--green);
-  color: #fff;
+  right: calc(100% + 10px);
+  top: -1px;
+  transform: translateY(-50%);
+  color: var(--green);
   font-size: 0.6875rem;
-  padding: 2px 5px;
-  border-radius: 5px;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: right;
+  white-space: nowrap;
+}
+.tick-label {
+  font-style: normal;
+}
+.ticks [data-time-covered] .tick-label {
+  visibility: hidden;
+}
+.ticks small {
+  display: block;
+  font-size: 0.5rem;
+}
+.ticks .minor-tick::after {
+  width: 3px;
+}
+.period-guides {
+  position: absolute;
+  left: 2.75rem;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+.period-guides i {
+  position: absolute;
+  width: 100%;
+  border-top: 1px solid var(--border);
+}
+.period-annotations {
+  position: relative;
+  z-index: 3;
+  min-width: 0;
+  flex: 1;
+  margin-left: 0.1875rem;
+}
+.period-pair {
+  --period-fill: var(--subtle);
+  --period-ink: var(--muted);
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+.period-pair[data-state="available"] {
+  --period-fill: var(--green-soft);
+  --period-ink: var(--green);
+}
+.period-pair[data-state="switching"] {
+  --period-fill: var(--switching);
+  --period-ink: #685013;
+}
+.period-bracket {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0.75rem;
+  height: 100%;
+  fill: none;
+  stroke: var(--period-ink);
+  opacity: 0.6;
+}
+.period-bracket path {
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.period-callout {
+  position: absolute;
+  left: 0.75rem;
+  right: 0;
+  transform: translateY(-50%);
+  min-height: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--period-fill);
+  color: var(--period-ink);
+  font-size: 0.75rem;
+  font-weight: 650;
+  padding: 0.25rem 0.3rem;
+  pointer-events: auto;
+}
+.period-callout .icon {
+  width: 0.8125rem;
+  height: 0.8125rem;
+  max-width: 14%;
+  flex-shrink: 1;
+}
+.period-pair[data-state="available"] .icon path {
+  fill: currentColor;
+}
+.period-range {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+}
+.period-range > span {
+  white-space: nowrap;
+}
+.stacked-periods .period-range {
+  flex-direction: column;
+  align-items: center;
+}
+.stacked-periods .period-callout {
+  border-radius: 0.8rem;
 }
 .legend {
   display: flex;
@@ -1298,21 +1420,21 @@ dialog::backdrop {
     font-size: 0.6875rem;
   }
   .half-day {
-    padding-right: 15px;
+    padding-right: 0;
   }
   .half-day + .half-day {
-    padding-left: 13px;
-    padding-right: 10px;
+    padding-left: 0;
+    padding-right: 0;
   }
   .half-label {
     font-size: 0.75rem;
-    margin-left: 42px;
+    margin-left: 0;
     margin-bottom: 18px;
     padding: 5px 0;
     border-radius: 7px;
   }
   .ticks {
-    width: 42px;
+    width: 2.5rem;
     font-size: 0.6875rem;
   }
   .ticks span {
@@ -1323,15 +1445,27 @@ dialog::backdrop {
     width: 5px;
   }
   .band-body {
-    height: clamp(220px, 28dvh, 290px);
+    height: 432px;
+  }
+  .day-bands {
+    gap: 8px;
+  }
+  .period-guides {
+    left: 2.5rem;
+  }
+  .track {
+    flex-basis: 0.5rem;
+  }
+  .period-callout {
+    font-size: 0.675rem;
+    gap: 0.125rem;
+    padding: 0.25rem 0.1875rem;
   }
   .now-marker {
-    left: -7px;
+    left: 2.5rem;
   }
   .now-marker b {
-    right: -13px;
-    font-size: 0.625rem;
-    top: -23px;
+    right: calc(100% + 10px);
   }
   .legend {
     gap: 10px 14px;

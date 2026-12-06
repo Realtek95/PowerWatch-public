@@ -1,6 +1,9 @@
 *.log
 *.apk
 *.exe
+*.msix
+*.msixbundle
+*.appx
 *.p12
 *.jks
 *.keystore

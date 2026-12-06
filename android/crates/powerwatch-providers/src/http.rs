@@ -1,15 +1,12 @@
 //! Bounded, serialized source reads. No implicit transport retries or redirects.
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{
-    StatusCode,
-    blocking::{Client, RequestBuilder},
+    StatusCode, blocking::{Client, RequestBuilder},
     header::{ETAG, IF_NONE_MATCH, RETRY_AFTER},
 };
 use serde::de::DeserializeOwned;
 use std::{
-    collections::HashMap,
-    io::Read,
-    sync::{Arc, Mutex, MutexGuard, TryLockError},
+    collections::HashMap, io::Read, sync::{Arc, Mutex, MutexGuard, TryLockError},
     time::{Duration, Instant},
 };
 use thiserror::Error;
@@ -67,7 +64,12 @@ pub trait PauseRepository: Send + Sync {
         now: DateTime<Utc>,
         expires: DateTime<Utc>,
     ) -> Result<Option<DateTime<Utc>>, FetchError>;
-    fn finish(&self, host: &str, owner: &str, next: DateTime<Utc>) -> Result<(), FetchError>;
+    fn finish(
+        &self,
+        host: &str,
+        owner: &str,
+        next: DateTime<Utc>,
+    ) -> Result<(), FetchError>;
 }
 pub(crate) struct SourceResponse {
     pub status: StatusCode,
@@ -92,15 +94,16 @@ impl HttpClient {
         Self::build(true)
     }
     fn build(https_only: bool) -> Result<Self, FetchError> {
-        let roots =
-            rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|_| FetchError::Network)?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        let roots = rustls::RootCertStore::from_iter(
+            webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+        );
+        let tls = rustls::ClientConfig::builder_with_provider(
+                Arc::new(rustls::crypto::ring::default_provider()),
+            )
+            .with_safe_default_protocol_versions()
+            .map_err(|_| FetchError::Network)?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         let client = Client::builder()
             .https_only(https_only)
             .cookie_store(true)
@@ -128,8 +131,7 @@ impl HttpClient {
             .map_err(|_| FetchError::Network)?
             .iter_mut()
         {
-            if url.contains("/planned-outages")
-                || url.contains("/api/v1/groups/")
+            if url.contains("/planned-outages") || url.contains("/api/v1/groups/")
                 || url.ends_with("/api/v1/summary")
                 || url.contains("/outage-data-ua/main/data/")
             {
@@ -142,10 +144,9 @@ impl HttpClient {
         &self,
         repository: Arc<dyn PauseRepository>,
     ) -> Result<(), FetchError> {
-        *self
-            .pause_repository
-            .lock()
-            .map_err(|_| FetchError::Persistence)? = Some(repository);
+        *self.pause_repository.lock().map_err(|_| FetchError::Persistence)? = Some(
+            repository,
+        );
         Ok(())
     }
     pub fn json<T: DeserializeOwned>(
@@ -163,12 +164,11 @@ impl HttpClient {
     ) -> Result<(T, DateTime<Utc>), FetchError> {
         let parsed = reqwest::Url::parse(url).map_err(|_| FetchError::InvalidData)?;
         let host = parsed.host_str().ok_or(FetchError::InvalidData)?;
-        if parsed.scheme() != "https"
-            || !parsed.username().is_empty()
+        if parsed.scheme() != "https" || !parsed.username().is_empty()
             || parsed.password().is_some()
             || !matches!(
-                host,
-                "app.yasno.ua" | "svitlopulse.andrewboyko.name" | "raw.githubusercontent.com"
+                host, "app.yasno.ua" | "svitlopulse.andrewboyko.name" |
+                "raw.githubusercontent.com"
             )
         {
             return Err(FetchError::InvalidData);
@@ -176,15 +176,19 @@ impl HttpClient {
         self.read_observed(url, host, now)
     }
     fn host(&self, host: &str) -> Result<Arc<Mutex<HostGate>>, FetchError> {
-        Ok(self
-            .hosts
-            .lock()
-            .map_err(|_| FetchError::Network)?
-            .entry(host.into())
-            .or_default()
-            .clone())
+        Ok(
+            self
+                .hosts
+                .lock()
+                .map_err(|_| FetchError::Network)?
+                .entry(host.into())
+                .or_default()
+                .clone(),
+        )
     }
-    fn lock_host(slot: &Mutex<HostGate>) -> Result<MutexGuard<'_, HostGate>, FetchError> {
+    fn lock_host(
+        slot: &Mutex<HostGate>,
+    ) -> Result<MutexGuard<'_, HostGate>, FetchError> {
         let started = Instant::now();
         loop {
             match slot.try_lock() {
@@ -192,7 +196,9 @@ impl HttpClient {
                 Err(TryLockError::Poisoned(_)) => return Err(FetchError::Network),
                 Err(TryLockError::WouldBlock) => {
                     if started.elapsed() >= MAX_WAIT {
-                        return Err(FetchError::RateLimited(Utc::now() + TimeDelta::seconds(2)));
+                        return Err(
+                            FetchError::RateLimited(Utc::now() + TimeDelta::seconds(2)),
+                        );
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }
@@ -209,8 +215,7 @@ impl HttpClient {
             .lock()
             .map_err(|_| FetchError::Persistence)?
             .clone();
-        if let Some(repo) = &repository
-            && let Some(until) = repo.until(host)?
+        if let Some(repo) = &repository && let Some(until) = repo.until(host)?
             && until > now
         {
             return Err(FetchError::RateLimited(until));
@@ -219,8 +224,7 @@ impl HttpClient {
             .paused
             .lock()
             .map_err(|_| FetchError::Network)?
-            .get(host)
-            && *until > now
+            .get(host) && *until > now
         {
             return Err(FetchError::RateLimited(*until));
         }
@@ -249,11 +253,7 @@ impl HttpClient {
             .lock()
             .map_err(|_| FetchError::Persistence)?
             .clone();
-        self.postpone(
-            host,
-            Utc::now() + TimeDelta::minutes(5),
-            repository.as_ref(),
-        )
+        self.postpone(host, Utc::now() + TimeDelta::minutes(5), repository.as_ref())
     }
     fn perform<T>(
         &self,
@@ -262,16 +262,19 @@ impl HttpClient {
         gate: &mut HostGate,
         operation: impl FnOnce(DateTime<Utc>) -> Result<T, FetchError>,
     ) -> Result<T, FetchError> {
-        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
+            0,
+        );
         let base = now.max(Utc::now());
         let started = Instant::now();
-        let current =
-            || (base + TimeDelta::from_std(started.elapsed()).unwrap_or_default()).max(Utc::now());
+        let current = || {
+            (base + TimeDelta::from_std(started.elapsed()).unwrap_or_default())
+                .max(Utc::now())
+        };
         let owner = format!(
-            "{}:{}:{}",
-            std::process::id(),
-            base.timestamp_nanos_opt().unwrap_or_default(),
-            SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            "{}:{}:{}", std::process::id(), base.timestamp_nanos_opt()
+            .unwrap_or_default(), SEQUENCE.fetch_add(1,
+            std::sync::atomic::Ordering::Relaxed)
         );
         let repository = loop {
             let repository = self.ensure_unpaused(host, current())?;
@@ -281,7 +284,12 @@ impl HttpClient {
             if !cooling {
                 if let Some(repo) = &repository {
                     if repo
-                        .claim(host, &owner, current(), current() + TimeDelta::seconds(60))?
+                        .claim(
+                            host,
+                            &owner,
+                            current(),
+                            current() + TimeDelta::seconds(60),
+                        )?
                         .is_none()
                     {
                         break repository;
@@ -333,19 +341,21 @@ impl HttpClient {
         allow_csrf_error: bool,
     ) -> Result<SourceResponse, FetchError> {
         let started = Instant::now();
-        let response = request.send().map_err(|e| {
-            if e.is_timeout() {
-                FetchError::Timeout
-            } else {
-                FetchError::Network
-            }
-        })?;
-        let current =
-            || (now + TimeDelta::from_std(started.elapsed()).unwrap_or_default()).max(Utc::now());
+        let response = request
+            .send()
+            .map_err(|e| {
+                if e.is_timeout() { FetchError::Timeout } else { FetchError::Network }
+            })?;
+        let current = || {
+            (now + TimeDelta::from_std(started.elapsed()).unwrap_or_default())
+                .max(Utc::now())
+        };
         if matches!(
-            response.status(),
-            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
-        ) || (!response.status().is_success() && response.headers().contains_key(RETRY_AFTER))
+            response.status(), StatusCode::TOO_MANY_REQUESTS |
+            StatusCode::SERVICE_UNAVAILABLE
+        )
+            || (!response.status().is_success()
+                && response.headers().contains_key(RETRY_AFTER))
         {
             let received = current();
             let until = response
@@ -418,9 +428,12 @@ impl HttpClient {
                 .get("https://www.dtek-dnem.com.ua/ua/shutdowns")
                 .header("Accept", "text/html")
         };
-        self.perform(HOST, now, &mut gate, |now| {
-            self.send_checked(request, now, form.is_some() && csrf.is_none())
-        })
+        self.perform(
+            HOST,
+            now,
+            &mut gate,
+            |now| { self.send_checked(request, now, form.is_some() && csrf.is_none()) },
+        )
     }
     fn read_observed<T: DeserializeOwned>(
         &self,
@@ -438,20 +451,17 @@ impl HttpClient {
             .map_err(|_| FetchError::Network)?
             .get(url)
             .cloned();
-        if let Some(entry) = &cached
-            && !entry.revalidate
-            && now >= entry.checked_at
+        if let Some(entry) = &cached && !entry.revalidate && now >= entry.checked_at
             && now - entry.checked_at < TimeDelta::seconds(CACHE_SECONDS)
-            && now
-                .with_timezone(&powerwatch_core::time::LOCAL_ZONE)
-                .date_naive()
+            && now.with_timezone(&powerwatch_core::time::LOCAL_ZONE).date_naive()
                 == entry
                     .checked_at
                     .with_timezone(&powerwatch_core::time::LOCAL_ZONE)
                     .date_naive()
         {
             return Ok((
-                serde_json::from_slice(&entry.body).map_err(|_| FetchError::InvalidData)?,
+                serde_json::from_slice(&entry.body)
+                    .map_err(|_| FetchError::InvalidData)?,
                 entry.checked_at,
             ));
         }
@@ -459,46 +469,51 @@ impl HttpClient {
         if let Some(etag) = cached.as_ref().and_then(|v| v.etag.as_ref()) {
             request = request.header(IF_NONE_MATCH, etag);
         }
-        self.perform(host, now, &mut gate, |now| {
-            let response = self.send_checked(request, now, false)?;
-            let entry = if response.status == StatusCode::NOT_MODIFIED {
-                let mut entry = cached.ok_or(FetchError::InvalidData)?;
-                entry.checked_at = response.checked_at;
-                entry.revalidate = false;
-                if response.etag.is_some() {
-                    entry.etag = response.etag;
-                }
-                entry
-            } else {
-                Cached {
-                    revalidate: false,
-                    etag: response.etag,
-                    body: response.body,
-                    checked_at: response.checked_at,
-                }
-            };
-            let decoded =
-                serde_json::from_slice(&entry.body).map_err(|_| FetchError::InvalidData)?;
-            let checked = entry.checked_at;
-            let mut cache = self.cache.lock().map_err(|_| FetchError::Network)?;
-            cache.remove(url);
-            while cache.len() >= 64
-                || cache.values().map(|v| v.body.len()).sum::<usize>() + entry.body.len()
-                    > MAX_CACHE_BYTES
-            {
-                let oldest = cache
-                    .iter()
-                    .min_by_key(|(_, v)| v.checked_at)
-                    .map(|(key, _)| key.clone());
-                if let Some(oldest) = oldest {
-                    cache.remove(&oldest);
+        self.perform(
+            host,
+            now,
+            &mut gate,
+            |now| {
+                let response = self.send_checked(request, now, false)?;
+                let entry = if response.status == StatusCode::NOT_MODIFIED {
+                    let mut entry = cached.ok_or(FetchError::InvalidData)?;
+                    entry.checked_at = response.checked_at;
+                    entry.revalidate = false;
+                    if response.etag.is_some() {
+                        entry.etag = response.etag;
+                    }
+                    entry
                 } else {
-                    break;
+                    Cached {
+                        revalidate: false,
+                        etag: response.etag,
+                        body: response.body,
+                        checked_at: response.checked_at,
+                    }
+                };
+                let decoded = serde_json::from_slice(&entry.body)
+                    .map_err(|_| FetchError::InvalidData)?;
+                let checked = entry.checked_at;
+                let mut cache = self.cache.lock().map_err(|_| FetchError::Network)?;
+                cache.remove(url);
+                while cache.len() >= 64
+                    || cache.values().map(|v| v.body.len()).sum::<usize>()
+                        + entry.body.len() > MAX_CACHE_BYTES
+                {
+                    let oldest = cache
+                        .iter()
+                        .min_by_key(|(_, v)| v.checked_at)
+                        .map(|(key, _)| key.clone());
+                    if let Some(oldest) = oldest {
+                        cache.remove(&oldest);
+                    } else {
+                        break;
+                    }
                 }
-            }
-            cache.insert(url.into(), entry);
-            Ok((decoded, checked))
-        })
+                cache.insert(url.into(), entry);
+                Ok((decoded, checked))
+            },
+        )
     }
 }
 fn retry_after(value: &str, received: DateTime<Utc>) -> Option<DateTime<Utc>> {

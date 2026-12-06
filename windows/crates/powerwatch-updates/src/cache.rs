@@ -24,7 +24,9 @@ impl SavedManifest {
         let manifest = crate::verify_manifest(self.envelope.as_bytes(), config, now)?;
         if !crate::newer_version(&manifest.version, current)?
             || highest
-                .is_some_and(|value| crate::newer_version(value, &manifest.version).unwrap_or(true))
+                .is_some_and(|value| {
+                    crate::newer_version(value, &manifest.version).unwrap_or(true)
+                })
         {
             return Ok(None);
         }
@@ -33,19 +35,19 @@ impl SavedManifest {
 }
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
-    io::{self, Read},
+    fs, io::{self, Read},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 fn version(path: &Path) -> Option<semver::Version> {
-    if !matches!(path.extension()?.to_str()?, "apk" | "exe") {
+    if !matches!(path.extension() ?.to_str() ?, "apk" | "exe") {
         return None;
     }
     let (release, sequence) = path.file_stem()?.to_str()?.rsplit_once('-')?;
     if sequence.is_empty()
         || !(sequence.bytes().all(|byte| byte.is_ascii_digit())
-            || (sequence.len() == 64 && sequence.bytes().all(|byte| byte.is_ascii_hexdigit())))
+            || (sequence.len() == 64
+                && sequence.bytes().all(|byte| byte.is_ascii_hexdigit())))
     {
         return None;
     }
@@ -80,10 +82,7 @@ pub fn prune_installers(
             continue;
         }
         let path = entry.path();
-        let base = if path
-            .extension()
-            .is_some_and(|extension| extension == "part")
-        {
+        let base = if path.extension().is_some_and(|extension| extension == "part") {
             path.with_extension("")
         } else {
             path.clone()
@@ -101,8 +100,8 @@ pub fn prune_installers(
         if keep == Some(path.as_path()) || keep == Some(base_path(&path).as_path()) {
             continue;
         }
-        let expired =
-            now.duration_since(modified).unwrap_or_default() >= Duration::from_secs(7 * 86400);
+        let expired = now.duration_since(modified).unwrap_or_default()
+            >= Duration::from_secs(7 * 86400);
         if keep.is_none() && !retained && release > current && !expired {
             retained = true;
             continue;

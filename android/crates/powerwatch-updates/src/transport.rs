@@ -4,15 +4,15 @@ use std::{io::Read, time::Duration};
 pub struct ReleaseClient(pub(crate) Client);
 impl ReleaseClient {
     pub fn new() -> Result<Self, UpdateError> {
-        let tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|_| UpdateError::Network)?
-        .with_root_certificates(rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        })
-        .with_no_client_auth();
+        let tls = rustls::ClientConfig::builder_with_provider(
+                std::sync::Arc::new(rustls::crypto::ring::default_provider()),
+            )
+            .with_safe_default_protocol_versions()
+            .map_err(|_| UpdateError::Network)?
+            .with_root_certificates(rustls::RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            })
+            .with_no_client_auth();
         let client = Client::builder()
             .https_only(true)
             .retry(reqwest::retry::never())
@@ -20,26 +20,23 @@ impl ReleaseClient {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(300))
             .user_agent(concat!("PowerWatch/", env!("CARGO_PKG_VERSION")))
-            .redirect(Policy::custom(|attempt| {
-                let url = attempt.url();
-                if attempt.previous().len() >= 5
-                    || url.scheme() != "https"
-                    || !url.username().is_empty()
-                    || url.password().is_some()
-                    || !matches!(
-                        url.host_str(),
-                        Some(
-                            "github.com"
-                                | "release-assets.githubusercontent.com"
-                                | "objects.githubusercontent.com"
+            .redirect(
+                Policy::custom(|attempt| {
+                    let url = attempt.url();
+                    if attempt.previous().len() >= 5 || url.scheme() != "https"
+                        || !url.username().is_empty() || url.password().is_some()
+                        || !matches!(
+                            url.host_str(), Some("github.com" |
+                            "release-assets.githubusercontent.com" |
+                            "objects.githubusercontent.com")
                         )
-                    )
-                {
-                    attempt.error("untrusted release redirect")
-                } else {
-                    attempt.follow()
-                }
-            }))
+                    {
+                        attempt.error("untrusted release redirect")
+                    } else {
+                        attempt.follow()
+                    }
+                }),
+            )
             .build()
             .map_err(|_| UpdateError::Network)?;
         Ok(Self(client))
@@ -96,8 +93,7 @@ impl ReleaseClient {
         config: &UpdateConfig,
         now: DateTime<Utc>,
     ) -> Result<ReleaseManifest, UpdateError> {
-        self.check_with_envelope(config, now)
-            .map(|(manifest, _)| manifest)
+        self.check_with_envelope(config, now).map(|(manifest, _)| manifest)
     }
     /// Retain the signed envelope so a later process can verify it again offline.
     pub fn check_with_envelope(

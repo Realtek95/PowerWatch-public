@@ -94,8 +94,7 @@ impl LiveService {
         now: DateTime<Utc>,
     ) -> Result<Vec<powerwatch_core::model::CatalogEntry>, FetchError> {
         if street.starts_with("dtek:") {
-            self.direct
-                .houses(&self.http, operator, settlement, street, query, now)
+            self.direct.houses(&self.http, operator, settlement, street, query, now)
         } else {
             super::address::houses(&self.http, operator, settlement, street, query, now)
         }
@@ -110,7 +109,8 @@ impl LiveService {
     ) -> Result<super::address::Confirmation, FetchError> {
         if ids.0.starts_with("dtek:") {
             let verified = self.direct_verification(operator, settlement, input, now)?;
-            if verified.catalog.street_id != ids.0 || verified.catalog.house_id != ids.1 {
+            if verified.catalog.street_id != ids.0 || verified.catalog.house_id != ids.1
+            {
                 return Err(FetchError::InvalidData);
             }
             Ok(verified)
@@ -143,9 +143,7 @@ impl LiveService {
         input: &powerwatch_core::grid::AddressInput,
         now: DateTime<Utc>,
     ) -> Result<super::address::Confirmation, FetchError> {
-        let report = self
-            .direct
-            .lookup(&self.http, operator, settlement, input, now)?;
+        let report = self.direct.lookup(&self.http, operator, settlement, input, now)?;
         Ok(super::address::Confirmation {
             operator: registry::find(operator)
                 .ok_or(FetchError::InvalidData)?
@@ -201,10 +199,7 @@ impl LiveService {
             .queue
             .as_ref()
             .or_else(|| {
-                details
-                    .selection
-                    .as_ref()
-                    .and_then(|selection| selection.queue.as_ref())
+                details.selection.as_ref().and_then(|selection| selection.queue.as_ref())
             })
             .ok_or(crate::ProviderError::UnresolvedAddress)?;
         let direct = details
@@ -213,19 +208,25 @@ impl LiveService {
             .filter(|settlement| super::dtek::supports(&queue.operator_id, settlement))
             .filter(|_| details.original.building.trim().is_empty())
             .map(|settlement| {
-                let result = self.direct.lookup(
-                    &self.http,
-                    &queue.operator_id,
-                    settlement,
-                    &details.original,
-                    now,
-                );
+                let result = self
+                    .direct
+                    .lookup(
+                        &self.http,
+                        &queue.operator_id,
+                        settlement,
+                        &details.original,
+                        now,
+                    );
                 self.report_address(queue, &result, Utc::now())?;
-                if details.queue.is_some() && matches!(&result, Err(FetchError::ComplexConnection))
+                if details.queue.is_some()
+                    && matches!(& result, Err(FetchError::ComplexConnection))
                 {
                     return Err(FetchError::ComplexConnection);
                 }
-                Ok::<_, FetchError>(
+                Ok::<
+                    _,
+                    FetchError,
+                >(
                     result
                         .ok()
                         .map(|report| powerwatch_core::grid::AddressCheck {
@@ -239,7 +240,8 @@ impl LiveService {
             })
             .transpose()?
             .flatten();
-        let direct = direct.or_else(|| retained_address_check(previous, address, queue, now));
+        let direct = direct
+            .or_else(|| retained_address_check(previous, address, queue, now));
         let effective_queue = if details.queue.is_some() {
             direct
                 .as_ref()
@@ -249,7 +251,15 @@ impl LiveService {
             queue.clone()
         };
         let queue = &effective_queue;
-        let verify_suspension = previous.is_some_and(|old| !old.plan_suspensions.is_empty());
+        let verify_suspension = previous
+            .is_some_and(|old| {
+                old.plan_suspensions
+                    .iter()
+                    .any(|notice| {
+                        notice.evidence.scope
+                            == powerwatch_core::grid::SourceScope::Queue(queue.clone())
+                    })
+            });
         let bundle = self.fetch_with_suspension(queue, Utc::now(), verify_suspension)?;
         Self::assemble(address, queue, direct, bundle, previous, now)
     }
@@ -263,8 +273,7 @@ impl LiveService {
     ) -> crate::ProviderResult<powerwatch_core::model::ScheduleSnapshot> {
         use powerwatch_core::{
             model::{ScheduleSnapshot, SourceStatus},
-            sourcing::resolve_day,
-            time::LOCAL_ZONE,
+            sourcing::resolve_day, time::LOCAL_ZONE,
         };
         if bundle.candidates.is_empty() && direct.is_none() {
             return Err(crate::ProviderError::Unavailable);
@@ -277,11 +286,10 @@ impl LiveService {
             .max()
             .unwrap_or(now);
         let resolved_at = now.max(received);
-        let direct = direct.filter(|report| {
-            report
-                .evidence
-                .usable_at(resolved_at, chrono::TimeDelta::minutes(45))
-        });
+        let direct = direct
+            .filter(|report| {
+                report.evidence.usable_at(resolved_at, chrono::TimeDelta::minutes(45))
+            });
         let today = resolved_at.with_timezone(&LOCAL_ZONE).date_naive();
         let tomorrow = today
             .checked_add_days(chrono::Days::new(1))
@@ -302,12 +310,17 @@ impl LiveService {
             resolved_at,
         );
         let mut effective = bundle.candidates.clone();
-        effective.extend(warnings.iter().map(|notice| SourceSchedule {
-            retained: false,
-            days: Vec::new(),
-            evidence: notice.evidence.clone(),
-            emergency_dates: vec![notice.date],
-        }));
+        effective
+            .extend(
+                warnings
+                    .iter()
+                    .map(|notice| SourceSchedule {
+                        retained: false,
+                        days: Vec::new(),
+                        evidence: notice.evidence.clone(),
+                        emergency_dates: vec![notice.date],
+                    }),
+            );
         let mut plan_suspensions = Vec::new();
         let plans: Vec<_> = bundle
             .candidates
@@ -324,57 +337,102 @@ impl LiveService {
             .into_iter()
             .collect();
         for date in [today, tomorrow] {
-            let fresh = resolve_day(queue, None, date, &plans[..fresh_count], &[], resolved_at)?;
-            let mut resolved_queue = resolve_day(queue, None, date, &plans, &[], resolved_at)?;
-            retained |= super::retention::display_gaps(
-                &mut resolved_queue,
-                previous,
-                address,
+            let fresh = resolve_day(
                 queue,
+                None,
+                date,
+                &plans[..fresh_count],
+                &[],
                 resolved_at,
-            );
+            )?;
+            let mut resolved_queue = resolve_day(
+                queue,
+                None,
+                date,
+                &plans,
+                &[],
+                resolved_at,
+            )?;
+            retained
+                |= super::retention::display_gaps(
+                    &mut resolved_queue,
+                    previous,
+                    address,
+                    queue,
+                    resolved_at,
+                );
             retained |= fresh.day.intervals != resolved_queue.day.intervals;
             queue_days.push(resolved_queue.day);
             queue_provenance.extend(resolved_queue.provenance);
             let mut resolved = resolve_day(
                 queue,
-                direct.as_ref().map(|report| &report.binding).or(address
-                    .details
+                direct
                     .as_ref()
-                    .and_then(|details| details.binding.as_ref())),
+                    .map(|report| &report.binding)
+                    .or(
+                        address
+                            .details
+                            .as_ref()
+                            .and_then(|details| details.binding.as_ref()),
+                    ),
                 date,
                 &effective,
                 &events,
                 resolved_at,
             )?;
             for notice in warnings.iter().filter(|notice| notice.date == date) {
-                if resolved.provenance.iter().any(|part| {
-                    part.evidence
-                        .iter()
-                        .any(|proof| proof.provider.id == notice.evidence.provider.id)
-                }) {
+                if resolved
+                    .provenance
+                    .iter()
+                    .any(|part| {
+                        part.evidence
+                            .iter()
+                            .any(|proof| {
+                                proof.provider.id == notice.evidence.provider.id
+                            })
+                    })
+                {
                     plan_suspensions.push(notice.clone());
                 }
             }
-            retained |= super::retention::display_gaps(
-                &mut resolved,
-                previous,
-                address,
-                queue,
-                resolved_at,
-            );
+            for event in events
+                .iter()
+                .filter(|event| {
+                    event.kind == powerwatch_core::grid::EventKind::Emergency
+                        && resolved
+                            .provenance
+                            .iter()
+                            .any(|part| {
+                                part.evidence.iter().any(|proof| proof == &event.evidence)
+                            })
+                })
+            {
+                plan_suspensions
+                    .push(powerwatch_core::model::PlanSuspension {
+                        date,
+                        evidence: event.evidence.clone(),
+                    });
+            }
+            retained
+                |= super::retention::display_gaps(
+                    &mut resolved,
+                    previous,
+                    address,
+                    queue,
+                    resolved_at,
+                );
             days.push(resolved.day);
             provenance.extend(resolved.provenance);
         }
         let emergency = plan_suspensions.iter().any(|notice| notice.date == today);
         let mut observed_address = address.clone();
-        if address
-            .details
-            .as_ref()
-            .is_some_and(|details| details.queue.is_some())
+        if address.details.as_ref().is_some_and(|details| details.queue.is_some())
             && let Some(report) = direct.as_ref().filter(|report| report.queue.is_some())
         {
-            observed_address.queue = report.queue.as_ref().map(|queue| queue.code.clone());
+            observed_address.queue = report
+                .queue
+                .as_ref()
+                .map(|queue| queue.code.clone());
             if let Some(details) = &mut observed_address.details {
                 details.queue = report.queue.clone();
                 details.binding = Some(report.binding.clone());
@@ -383,7 +441,8 @@ impl LiveService {
         }
         Ok(ScheduleSnapshot {
             plan_suspensions,
-            forecast_error: (retained || fresh_count == 0).then(|| "source_unavailable".into()),
+            forecast_error: (retained || fresh_count == 0)
+                .then(|| "source_unavailable".into()),
             queue_provenance: Some(queue_provenance),
             queue_days: Some(queue_days),
             address_check: direct.clone(),
@@ -403,14 +462,15 @@ impl LiveService {
                 .map_or(SourceStatus::Unknown, |_| SourceStatus::ReportedUnavailable),
             reason: direct
                 .as_ref()
-                .and_then(|report| report.event.as_ref().and_then(|event| event.reason.clone()))
+                .and_then(|report| {
+                    report.event.as_ref().and_then(|event| event.reason.clone())
+                })
                 .or_else(|| emergency.then(|| crate::text::EMERGENCY.into())),
-            expected_restoration: direct.as_ref().and_then(|report| {
-                report
-                    .event
-                    .as_ref()
-                    .and_then(|event| event.expected_restoration)
-            }),
+            expected_restoration: direct
+                .as_ref()
+                .and_then(|report| {
+                    report.event.as_ref().and_then(|event| event.expected_restoration)
+                }),
             days,
         })
     }
@@ -426,40 +486,46 @@ impl LiveService {
             .map_err(|_| FetchError::Persistence)?
             .clone();
         if let Some(reporter) = reporter {
-            let operator = registry::find(&queue.operator_id).ok_or(FetchError::InvalidData)?;
-            reporter.record(&SourceCheck {
-                http_status: result.as_ref().err().and_then(|error| match error {
-                    FetchError::Http(status) => Some(*status),
-                    _ => None,
-                }),
-                provider_id: "dtek-dnem".into(),
-                operator_id: queue.operator_id.clone(),
-                operator_name: operator.operator.name.clone(),
-                queue: result
-                    .as_ref()
-                    .ok()
-                    .and_then(|report| report.queue.as_ref())
-                    .unwrap_or(queue)
-                    .code
-                    .clone(),
-                checked_at: checked,
-                published_at: result
-                    .as_ref()
-                    .ok()
-                    .and_then(|report| report.evidence.published_at),
-                status: if result.is_ok() { "ok" } else { "error" }.into(),
-                error_code: result.as_ref().err().map(|error| error.code().into()),
-            })?;
+            let operator = registry::find(&queue.operator_id)
+                .ok_or(FetchError::InvalidData)?;
+            reporter
+                .record(
+                    &SourceCheck {
+                        http_status: result
+                            .as_ref()
+                            .err()
+                            .and_then(|error| match error {
+                                FetchError::Http(status) => Some(*status),
+                                _ => None,
+                            }),
+                        provider_id: "dtek-dnem".into(),
+                        operator_id: queue.operator_id.clone(),
+                        operator_name: operator.operator.name.clone(),
+                        queue: result
+                            .as_ref()
+                            .ok()
+                            .and_then(|report| report.queue.as_ref())
+                            .unwrap_or(queue)
+                            .code
+                            .clone(),
+                        checked_at: checked,
+                        published_at: result
+                            .as_ref()
+                            .ok()
+                            .and_then(|report| report.evidence.published_at),
+                        status: if result.is_ok() { "ok" } else { "error" }.into(),
+                        error_code: result
+                            .as_ref()
+                            .err()
+                            .map(|error| error.code().into()),
+                    },
+                )?;
         }
         Ok(())
     }
     pub fn shared() -> Result<&'static Self, FetchError> {
-        static SERVICE: std::sync::OnceLock<Result<LiveService, FetchError>> =
-            std::sync::OnceLock::new();
-        SERVICE
-            .get_or_init(Self::new)
-            .as_ref()
-            .map_err(|_| FetchError::Network)
+        static SERVICE: std::sync::OnceLock<Result<LiveService, FetchError>> = std::sync::OnceLock::new();
+        SERVICE.get_or_init(Self::new).as_ref().map_err(|_| FetchError::Network)
     }
     pub fn new() -> Result<Self, FetchError> {
         Ok(Self {
@@ -471,7 +537,11 @@ impl LiveService {
     }
     /// Ordered reads; the shared executor decides when another address is due.
     /// No address text is sent for a queue forecast.
-    pub fn fetch(&self, queue: &Queue, now: DateTime<Utc>) -> Result<FetchBundle, FetchError> {
+    pub fn fetch(
+        &self,
+        queue: &Queue,
+        now: DateTime<Utc>,
+    ) -> Result<FetchBundle, FetchError> {
         self.fetch_with_suspension(queue, now, false)
     }
     fn fetch_with_suspension(
@@ -508,10 +578,12 @@ impl LiveService {
         verify_suspension: bool,
     ) -> Result<FetchBundle, FetchError> {
         let started = std::time::Instant::now();
-        let completed = || now + chrono::TimeDelta::from_std(started.elapsed()).unwrap_or_default();
-        let operator = registry::find(&queue.operator_id).ok_or(FetchError::InvalidData)?;
-        if queue.code.is_empty()
-            || queue.code.len() > 24
+        let completed = || {
+            now + chrono::TimeDelta::from_std(started.elapsed()).unwrap_or_default()
+        };
+        let operator = registry::find(&queue.operator_id)
+            .ok_or(FetchError::InvalidData)?;
+        if queue.code.is_empty() || queue.code.len() > 24
             || !queue.code.chars().all(|c| c.is_ascii_digit() || c == '.')
         {
             return Err(FetchError::InvalidData);
@@ -520,15 +592,19 @@ impl LiveService {
             candidates: Vec::new(),
             failures: Vec::new(),
         };
-        let retain = |bundle: &mut FetchBundle,
-                      provider: &str,
-                      result: Result<SourceSchedule, FetchError>|
-         -> Result<(), FetchError> {
+        let retain = |
+            bundle: &mut FetchBundle,
+            provider: &str,
+            result: Result<SourceSchedule, FetchError>,
+        | -> Result<(), FetchError> {
             let check = SourceCheck {
-                http_status: result.as_ref().err().and_then(|error| match error {
-                    FetchError::Http(status) => Some(*status),
-                    _ => None,
-                }),
+                http_status: result
+                    .as_ref()
+                    .err()
+                    .and_then(|error| match error {
+                        FetchError::Http(status) => Some(*status),
+                        _ => None,
+                    }),
                 provider_id: provider.into(),
                 operator_id: queue.operator_id.clone(),
                 operator_name: operator.operator.name.clone(),
@@ -536,19 +612,22 @@ impl LiveService {
                 checked_at: completed(),
                 published_at: result.as_ref().ok().and_then(|s| s.evidence.published_at),
                 status: match &result {
-                    Ok(s)
-                        if s.days.iter().any(|d| {
+                    Ok(
+                        s,
+                    ) if s
+                        .days
+                        .iter()
+                        .any(|d| {
                             d.intervals
                                 .iter()
-                                .any(|i| i.state != powerwatch_core::model::ScheduleState::Unknown)
-                        }) || !s.emergency_dates.is_empty() =>
-                    {
-                        "ok"
-                    }
+                                .any(|i| {
+                                    i.state != powerwatch_core::model::ScheduleState::Unknown
+                                })
+                        }) || !s.emergency_dates.is_empty() => "ok",
                     Ok(_) => "no_schedule",
                     Err(_) => "error",
                 }
-                .into(),
+                    .into(),
                 error_code: result.as_ref().err().map(|e| e.code().into()),
             };
             let reporter = self
@@ -561,10 +640,14 @@ impl LiveService {
             }
             match result {
                 Ok(value) => bundle.candidates.push(value),
-                Err(error) => bundle.failures.push(SourceFailure {
-                    provider_id: provider.into(),
-                    code: error.code(),
-                }),
+                Err(error) => {
+                    bundle
+                        .failures
+                        .push(SourceFailure {
+                            provider_id: provider.into(),
+                            code: error.code(),
+                        })
+                }
             };
             Ok(())
         };
@@ -574,8 +657,7 @@ impl LiveService {
                 "dtek-dnem",
                 self.direct.forecast(&self.http, queue, completed()),
             )?;
-            if !diagnostic
-                && !verify_suspension
+            if !diagnostic && !verify_suspension
                 && !needs_backup(&bundle.candidates, queue, completed())
             {
                 return Ok(bundle);
@@ -587,8 +669,9 @@ impl LiveService {
                     "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/{}/dsos/{}/planned-outages",
                     region.region, region.dso
                 );
-                let (response, checked): (yasno::Response, _) =
-                    self.http.json_observed(&url, now)?;
+                let (response, checked): (yasno::Response, _) = self
+                    .http
+                    .json_observed(&url, now)?;
                 yasno::parse(&response, queue, checked)
             })();
             retain(&mut bundle, "yasno", result)?;
@@ -599,16 +682,20 @@ impl LiveService {
         let result = (|| {
             let (summary, summary_at): (svitlopulse::Summary, _) = self
                 .http
-                .json_observed("https://svitlopulse.andrewboyko.name/api/v1/summary", now)?;
+                .json_observed(
+                    "https://svitlopulse.andrewboyko.name/api/v1/summary",
+                    now,
+                )?;
             if summary.demo {
                 return Err(FetchError::InvalidData);
             }
             let url = format!(
-                "https://svitlopulse.andrewboyko.name/api/v1/groups/{}/{}",
-                operator.svitlopulse_id, queue.code
+                "https://svitlopulse.andrewboyko.name/api/v1/groups/{}/{}", operator
+                .svitlopulse_id, queue.code
             );
-            let (response, checked): (svitlopulse::Response, _) =
-                self.http.json_observed(&url, now)?;
+            let (response, checked): (svitlopulse::Response, _) = self
+                .http
+                .json_observed(&url, now)?;
             svitlopulse::parse(
                 &summary,
                 &response,
@@ -626,15 +713,20 @@ impl LiveService {
                 let url = format!(
                     "https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/{region}.json"
                 );
-                let (response, checked): (mirror::Response, _) =
-                    self.http.json_observed(&url, now)?;
+                let (response, checked): (mirror::Response, _) = self
+                    .http
+                    .json_observed(&url, now)?;
                 mirror::parse(&response, region, queue, checked)
             })();
             retain(&mut bundle, "outage-data-ua", result)?;
         }
         Ok(bundle)
     }
-    pub fn groups(&self, operator_id: &str, now: DateTime<Utc>) -> Result<Vec<String>, FetchError> {
+    pub fn groups(
+        &self,
+        operator_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<String>, FetchError> {
         #[derive(Deserialize)]
         struct Item {
             operator_id: String,
@@ -646,8 +738,8 @@ impl LiveService {
         }
         let operator = registry::find(operator_id).ok_or(FetchError::InvalidData)?;
         let url = format!(
-            "https://svitlopulse.andrewboyko.name/api/v1/oblasts/{}",
-            operator.oblast_slug
+            "https://svitlopulse.andrewboyko.name/api/v1/oblasts/{}", operator
+            .oblast_slug
         );
         let response: Response = self.http.json(&url, now)?;
         let mut groups: Vec<_> = response
@@ -668,23 +760,19 @@ fn retained_queue_candidates(
     address: &powerwatch_core::model::Address,
     queue: &Queue,
 ) -> Vec<SourceSchedule> {
-    use powerwatch_core::{
-        grid::SourceScope,
-        model::{ScheduleInterval, normalize_day},
-    };
-    let Some(previous) = previous.filter(|old| {
-        old.address.id == address.id
-            && old.provider_id == address.provider_id
-            && old.address.queue.as_deref() == Some(queue.code.as_str())
-    }) else {
+    use powerwatch_core::{grid::SourceScope, model::{ScheduleInterval, normalize_day}};
+    let Some(previous) = previous
+        .filter(|old| {
+            old.address.id == address.id && old.provider_id == address.provider_id
+                && old.address.queue.as_deref() == Some(queue.code.as_str())
+        }) else {
         return Vec::new();
     };
     let days = previous.queue_days.as_ref().unwrap_or(&previous.days);
     let Some(provenance) = previous
         .queue_provenance
         .as_ref()
-        .or(previous.provenance.as_ref())
-    else {
+        .or(previous.provenance.as_ref()) else {
         return Vec::new();
     };
     type Parts = std::collections::BTreeMap<chrono::NaiveDate, Vec<ScheduleInterval>>;
@@ -708,11 +796,14 @@ fn retained_queue_candidates(
                     let start = item.start.max(part.start);
                     let end = item.end.min(part.end);
                     if start < end {
-                        parts.entry(day.date).or_default().push(ScheduleInterval {
-                            start,
-                            end,
-                            state: item.state,
-                        });
+                        parts
+                            .entry(day.date)
+                            .or_default()
+                            .push(ScheduleInterval {
+                                start,
+                                end,
+                                state: item.state,
+                            });
                     }
                 }
             }
@@ -725,12 +816,13 @@ fn retained_queue_candidates(
             .filter_map(|(date, parts)| normalize_day(date, &parts).ok())
             .collect();
         if !days.is_empty() {
-            result.push(SourceSchedule {
-                retained: true,
-                days,
-                evidence,
-                emergency_dates: Vec::new(),
-            });
+            result
+                .push(SourceSchedule {
+                    retained: true,
+                    days,
+                    evidence,
+                    emergency_dates: Vec::new(),
+                });
         }
     }
     result
@@ -742,24 +834,26 @@ fn needs_backup(sources: &[SourceSchedule], queue: &Queue, now: DateTime<Utc>) -
         grid::SourceScope, model::ScheduleState, sourcing::resolve_day, time::LOCAL_ZONE,
     };
     let today = now.with_timezone(&LOCAL_ZONE).date_naive();
-    (0..=1).any(|offset| {
-        let Some(date) = today.checked_add_days(chrono::Days::new(offset)) else {
-            return true;
-        };
-        if sources.iter().any(|s| {
-            s.emergency_dates.contains(&date)
-                && s.evidence.scope == SourceScope::Queue(queue.clone())
-                && s.evidence.usable_at(now, chrono::TimeDelta::days(2))
-        }) {
-            return false;
-        }
-        !resolve_day(queue, None, date, sources, &[], now).is_ok_and(|day| {
-            day.day
-                .intervals
+    (0..=1)
+        .any(|offset| {
+            let Some(date) = today.checked_add_days(chrono::Days::new(offset)) else {
+                return true;
+            };
+            if sources
                 .iter()
-                .all(|i| i.state != ScheduleState::Unknown)
+                .any(|s| {
+                    s.emergency_dates.contains(&date)
+                        && s.evidence.scope == SourceScope::Queue(queue.clone())
+                        && s.evidence.usable_at(now, chrono::TimeDelta::days(2))
+                })
+            {
+                return false;
+            }
+            !resolve_day(queue, None, date, sources, &[], now)
+                .is_ok_and(|day| {
+                    day.day.intervals.iter().all(|i| i.state != ScheduleState::Unknown)
+                })
         })
-    })
 }
 /// A stale/other-address report never suppresses a fresh queue plan.
 fn retained_address_check(
@@ -768,9 +862,11 @@ fn retained_address_check(
     queue: &Queue,
     now: DateTime<Utc>,
 ) -> Option<powerwatch_core::grid::AddressCheck> {
-    let previous = previous.filter(|old| {
-        old.address.id == address.id && old.address.provider_id == address.provider_id
-    })?;
+    let previous = previous
+        .filter(|old| {
+            old.address.id == address.id
+                && old.address.provider_id == address.provider_id
+        })?;
     let report = previous.address_check.as_ref()?;
     (report.binding.provider_id == "dtek-dnem"
         && report.evidence.provider.id == report.binding.provider_id
@@ -781,9 +877,6 @@ fn retained_address_check(
             == powerwatch_core::grid::SourceScope::Address {
                 operator_id: queue.operator_id.clone(),
                 source_id: report.binding.source_id.clone(),
-            }
-        && report
-            .evidence
-            .usable_at(now, chrono::TimeDelta::minutes(45)))
-    .then(|| report.clone())
+            } && report.evidence.usable_at(now, chrono::TimeDelta::minutes(45)))
+        .then(|| report.clone())
 }

@@ -53,18 +53,19 @@ pub struct UpdateConfig {
 }
 impl UpdateConfig {
     pub fn configured(&self) -> bool {
-        self.published
-            && self.public_key.as_ref().is_some_and(|k| !k.is_empty())
+        self.published && self.public_key.as_ref().is_some_and(|k| !k.is_empty())
             && valid_repository(&self.repository)
     }
     pub fn endpoint(&self) -> Result<String, UpdateError> {
         if !valid_repository(&self.repository) {
             return Err(UpdateError::Invalid);
         }
-        Ok(format!(
-            "https://github.com/{}/releases/latest/download/powerwatch-update.json",
-            self.repository
-        ))
+        Ok(
+            format!(
+                "https://github.com/{}/releases/latest/download/powerwatch-update.json",
+                self.repository
+            ),
+        )
     }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -99,10 +100,9 @@ pub fn verify_manifest(
     if bytes.len() as u64 > MAX_MANIFEST {
         return Err(UpdateError::Invalid);
     }
-    let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| UpdateError::Invalid)?;
-    let payload = STANDARD
-        .decode(&envelope.payload)
+    let envelope: Envelope = serde_json::from_slice(bytes)
         .map_err(|_| UpdateError::Invalid)?;
+    let payload = STANDARD.decode(&envelope.payload).map_err(|_| UpdateError::Invalid)?;
     let key = config.public_key.as_deref().ok_or(UpdateError::Signature)?;
     let decode = |s: &str| {
         STANDARD
@@ -112,12 +112,11 @@ pub fn verify_manifest(
             .ok_or(UpdateError::Signature)
     };
     let key = PublicKey::decode(&decode(key)?).map_err(|_| UpdateError::Signature)?;
-    let signature =
-        Signature::decode(&decode(&envelope.signature)?).map_err(|_| UpdateError::Signature)?;
-    key.verify(&payload, &signature, false)
+    let signature = Signature::decode(&decode(&envelope.signature)?)
         .map_err(|_| UpdateError::Signature)?;
-    let manifest: ReleaseManifest =
-        serde_json::from_slice(&payload).map_err(|_| UpdateError::Invalid)?;
+    key.verify(&payload, &signature, false).map_err(|_| UpdateError::Signature)?;
+    let manifest: ReleaseManifest = serde_json::from_slice(&payload)
+        .map_err(|_| UpdateError::Invalid)?;
     validate_manifest(&manifest, &config.repository, now)?;
     Ok(manifest)
 }
@@ -126,28 +125,21 @@ pub fn validate_manifest(
     repository: &str,
     now: DateTime<Utc>,
 ) -> Result<(), UpdateError> {
-    if manifest.schema != 1
-        || semver::Version::parse(&manifest.version).is_err()
+    if manifest.schema != 1 || semver::Version::parse(&manifest.version).is_err()
         || manifest.pub_date > now + TimeDelta::minutes(5)
-        || manifest.notes.len() > 16_384
-        || manifest.platforms.is_empty()
+        || manifest.notes.len() > 16_384 || manifest.platforms.is_empty()
         || manifest.platforms.len() > 8
     {
         return Err(UpdateError::Invalid);
     }
     for (platform, asset) in &manifest.platforms {
         if !matches!(
-            platform.as_str(),
-            "windows-x86_64" | "android-aarch64" | "android-x86_64"
-        ) || !valid_asset_url(&asset.url, repository)
-            || asset.size == 0
-            || asset.size > MAX_PACKAGE
-            || asset.sha256.len() != 64
+            platform.as_str(), "windows-x86_64" | "android-aarch64" | "android-x86_64"
+        ) || !valid_asset_url(&asset.url, repository) || asset.size == 0
+            || asset.size > MAX_PACKAGE || asset.sha256.len() != 64
             || !asset.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             || (platform.starts_with("android-")
-                && asset
-                    .version_code
-                    .is_none_or(|v| v == 0 || v > i32::MAX as u64))
+                && asset.version_code.is_none_or(|v| v == 0 || v > i32::MAX as u64))
             || (platform.starts_with("windows-")
                 && asset
                     .signature
@@ -167,13 +159,11 @@ pub fn newer_version(candidate: &str, current: &str) -> Result<bool, UpdateError
 pub fn valid_repository(repository: &str) -> bool {
     let mut parts = repository.split('/');
     let valid = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 100
-            && !s.starts_with('.')
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        !s.is_empty() && s.len() <= 100 && !s.starts_with('.')
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
     };
-    parts.next().is_some_and(valid) && parts.next().is_some_and(valid) && parts.next().is_none()
+    parts.next().is_some_and(valid) && parts.next().is_some_and(valid)
+        && parts.next().is_none()
 }
 pub fn valid_asset_url(value: &str, repository: &str) -> bool {
     if !valid_repository(repository) {
@@ -182,24 +172,12 @@ pub fn valid_asset_url(value: &str, repository: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(value) else {
         return false;
     };
-    url.scheme() == "https"
-        && url.host_str() == Some("github.com")
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && url
-            .path()
-            .starts_with(&format!("/{repository}/releases/download/"))
-        && !url.path().contains('%')
-        && url.path().split('/').count() == 7
-        && url
-            .path()
-            .split('/')
-            .rev()
-            .take(2)
-            .all(|part| !part.is_empty())
+    url.scheme() == "https" && url.host_str() == Some("github.com")
+        && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+        && url.query().is_none() && url.fragment().is_none()
+        && url.path().starts_with(&format!("/{repository}/releases/download/"))
+        && !url.path().contains('%') && url.path().split('/').count() == 7
+        && url.path().split('/').rev().take(2).all(|part| !part.is_empty())
 }
 pub fn verify_package(bytes: &[u8], asset: &ReleaseAsset) -> Result<(), UpdateError> {
     if bytes.len() as u64 != asset.size

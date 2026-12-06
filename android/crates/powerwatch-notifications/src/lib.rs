@@ -4,10 +4,8 @@ pub mod text;
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use powerwatch_core::{
     cache::{Freshness, FreshnessStatus},
-    history::outage_periods,
-    model::{ScheduleSnapshot, ScheduleState, SourceStatus},
-    monitoring::WorkWindow,
-    time::LOCAL_ZONE,
+    history::outage_periods, model::{ScheduleSnapshot, ScheduleState, SourceStatus},
+    monitoring::WorkWindow, time::LOCAL_ZONE,
 };
 pub use revision::{ForecastReference, ForecastUpdate};
 use serde::{Deserialize, Serialize};
@@ -70,15 +68,15 @@ impl NotificationPreferences {
                     .any(|lead| plan.key.ends_with(&format!(":{lead}"))))
     }
     pub fn is_valid(&self) -> bool {
-        self.lead_minutes
-            .iter()
-            .all(|value| [60, 30, 15, 10, 5].contains(value))
+        self.lead_minutes.iter().all(|value| [60, 30, 15, 10, 5].contains(value))
             && self.lead_minutes.len() <= 5
-            && self.quiet_hours.as_ref().is_none_or(|window| {
-                window.start_minute < 1440
-                    && window.end_minute < 1440
-                    && window.start_minute != window.end_minute
-            })
+            && self
+                .quiet_hours
+                .as_ref()
+                .is_none_or(|window| {
+                    window.start_minute < 1440 && window.end_minute < 1440
+                        && window.start_minute != window.end_minute
+                })
     }
     pub fn is_quiet(&self, at: DateTime<Utc>) -> bool {
         let Some(window) = &self.quiet_hours else {
@@ -125,8 +123,14 @@ pub struct PlannedNotification {
 }
 /// An explicitly published operator calendar remains a usable reminder basis
 /// during the configured HTTP pause. Aggregator/address freshness is not extended.
-fn forecast_usable(snapshot: &ScheduleSnapshot, now: DateTime<Utc>, interval: u16) -> bool {
-    if Freshness::for_forecast(snapshot, now, interval).status == FreshnessStatus::Current {
+fn forecast_usable(
+    snapshot: &ScheduleSnapshot,
+    now: DateTime<Utc>,
+    interval: u16,
+) -> bool {
+    if Freshness::for_forecast(snapshot, now, interval).status
+        == FreshnessStatus::Current
+    {
         return true;
     }
     if snapshot.received_at > now {
@@ -138,26 +142,34 @@ fn forecast_usable(snapshot: &ScheduleSnapshot, now: DateTime<Utc>, interval: u1
         .or(snapshot.provenance.as_ref())
         .is_some_and(|parts| {
             !parts.is_empty()
-                && parts.iter().all(|part| {
-                    !part.evidence.is_empty()
-                        && part.evidence.iter().all(|proof| {
-                            proof.provider.kind == powerwatch_core::grid::ProviderKind::Operator
-                                && matches!(
-                                    & proof.scope,
-                                    powerwatch_core::grid::SourceScope::Queue(queue) if snapshot
-                                    .address.queue.as_deref() == Some(queue.code.as_str())
-                                )
-                                && proof.published_at.is_some()
-                                && proof.valid_until.is_some()
-                                && proof.usable_at(now, TimeDelta::days(2))
-                        })
-                })
+                && parts
+                    .iter()
+                    .all(|part| {
+                        !part.evidence.is_empty()
+                            && part
+                                .evidence
+                                .iter()
+                                .all(|proof| {
+                                    proof.provider.kind
+                                        == powerwatch_core::grid::ProviderKind::Operator
+                                        && matches!(
+                                            & proof.scope,
+                                            powerwatch_core::grid::SourceScope::Queue(queue) if snapshot
+                                            .address.queue.as_deref() == Some(queue.code.as_str())
+                                        ) && proof.published_at.is_some()
+                                        && proof.valid_until.is_some()
+                                        && proof.usable_at(now, TimeDelta::days(2))
+                                })
+                    })
         })
 }
 impl PlannedNotification {
     /// A delayed warning stays relevant while its unchanged outage is ongoing.
     /// Derive this from the latest plan, including already queued reminders.
-    pub fn effective_expiry(&self, snapshot: Option<&ScheduleSnapshot>) -> DateTime<Utc> {
+    pub fn effective_expiry(
+        &self,
+        snapshot: Option<&ScheduleSnapshot>,
+    ) -> DateTime<Utc> {
         if self.kind == NotificationKind::Warning
             && let (Some(snapshot), Some(boundary)) = (snapshot, self.boundary)
         {
@@ -201,19 +213,23 @@ impl PlannedNotification {
             return revision::updates_usable(snapshot, now, interval);
         }
         if self.kind == NotificationKind::QueueChanged {
-            return snapshot.address_check.as_ref().is_some_and(|check| {
-                check.evidence.usable_at(now, TimeDelta::minutes(45))
-                    && check.queue.as_ref().is_some_and(|queue| {
-                        snapshot.address.queue.as_deref() == Some(queue.code.as_str())
-                    })
-            });
+            return snapshot
+                .address_check
+                .as_ref()
+                .is_some_and(|check| {
+                    check.evidence.usable_at(now, TimeDelta::minutes(45))
+                        && check
+                            .queue
+                            .as_ref()
+                            .is_some_and(|queue| {
+                                snapshot.address.queue.as_deref()
+                                    == Some(queue.code.as_str())
+                            })
+                });
         }
         if matches!(
-            self.kind,
-            NotificationKind::SourceOutage
-                | NotificationKind::SourceRestored
-                | NotificationKind::SourceCleared
-                | NotificationKind::RestorationChanged
+            self.kind, NotificationKind::SourceOutage | NotificationKind::SourceRestored
+            | NotificationKind::SourceCleared | NotificationKind::RestorationChanged
         ) && let Some(check) = &snapshot.address_check
         {
             return check.evidence.usable_at(now, TimeDelta::minutes(45));
@@ -222,14 +238,20 @@ impl PlannedNotification {
     }
     /// An alarm must still describe the latest known boundary. An outage ending
     /// into Unknown is never a restoration; a warning cannot cross uncertainty.
-    pub fn matches_snapshot(&self, snapshot: &ScheduleSnapshot, now: DateTime<Utc>) -> bool {
+    pub fn matches_snapshot(
+        &self,
+        snapshot: &ScheduleSnapshot,
+        now: DateTime<Utc>,
+    ) -> bool {
         let Some(boundary) = self.boundary else {
             return match self.kind {
-                NotificationKind::QueueChanged => snapshot
-                    .address
-                    .queue
-                    .as_ref()
-                    .is_some_and(|queue| self.key.ends_with(&format!("|{queue}"))),
+                NotificationKind::QueueChanged => {
+                    snapshot
+                        .address
+                        .queue
+                        .as_ref()
+                        .is_some_and(|queue| self.key.ends_with(&format!("|{queue}")))
+                }
                 NotificationKind::SourceOutage => {
                     snapshot.source_status == SourceStatus::ReportedUnavailable
                         && (!self.key.contains("|address:")
@@ -246,42 +268,48 @@ impl PlannedNotification {
                 }
                 NotificationKind::SourceCleared => {
                     snapshot.source_status == SourceStatus::Unknown
-                        && snapshot.address_check.as_ref().is_some_and(|check| {
-                            check.event.is_none()
-                                && check.evidence.usable_at(now, TimeDelta::minutes(45))
-                        })
+                        && snapshot
+                            .address_check
+                            .as_ref()
+                            .is_some_and(|check| {
+                                check.event.is_none()
+                                    && check.evidence.usable_at(now, TimeDelta::minutes(45))
+                            })
                 }
                 _ => true,
             };
         };
         let planned_days: Vec<_> = snapshot.planned_days().cloned().collect();
         let periods = outage_periods(&planned_days);
-        let intervals: Vec<_> = planned_days.iter().flat_map(|day| &day.intervals).collect();
+        let intervals: Vec<_> = planned_days
+            .iter()
+            .flat_map(|day| &day.intervals)
+            .collect();
         match self.kind {
             NotificationKind::ForecastEnd => {
                 periods.iter().any(|period| period.end == boundary)
-                    && intervals.iter().any(|part| {
-                        part.start == boundary
-                            && part.end > now
-                            && part.state == ScheduleState::Available
-                    })
+                    && intervals
+                        .iter()
+                        .any(|part| {
+                            part.start == boundary && part.end > now
+                                && part.state == ScheduleState::Available
+                        })
             }
             NotificationKind::Warning => {
-                periods
-                    .iter()
-                    .any(|period| period.start == boundary && period.end > now)
-                    && !intervals.iter().any(|part| {
-                        part.start < boundary
-                            && part.end > now
-                            && matches!(
-                                part.state,
-                                ScheduleState::Unknown | ScheduleState::Switching
-                            )
-                    })
+                periods.iter().any(|period| period.start == boundary && period.end > now)
+                    && !intervals
+                        .iter()
+                        .any(|part| {
+                            part.start < boundary && part.end > now
+                                && matches!(
+                                    part.state, ScheduleState::Unknown |
+                                    ScheduleState::Switching
+                                )
+                        })
             }
-            _ => periods
-                .iter()
-                .any(|period| period.start == boundary && period.end > now),
+            _ => {
+                periods.iter().any(|period| period.start == boundary && period.end > now)
+            }
         }
     }
 }
@@ -358,27 +386,29 @@ pub fn plan_with_reference(
         .address_check
         .as_ref()
         .is_some_and(|check| check.evidence.usable_at(now, TimeDelta::minutes(45)));
-    if !forecast_current && !address_current && !revision::updates_usable(snapshot, now, interval) {
+    if !forecast_current && !address_current
+        && !revision::updates_usable(snapshot, now, interval)
+    {
         return Ok(Vec::new());
     }
     let mut plans = Vec::new();
     let planned_days: Vec<_> = snapshot.planned_days().cloned().collect();
     let parts: Vec<_> = planned_days.iter().flat_map(|day| &day.intervals).collect();
-    for outage in outage_periods(&planned_days)
-        .into_iter()
-        .filter(|_| forecast_current)
+    for outage in outage_periods(&planned_days).into_iter().filter(|_| forecast_current)
     {
         let end_known = parts
             .iter()
-            .any(|part| part.start == outage.end && part.state == ScheduleState::Available);
-        let uncertain_before = parts.iter().any(|part| {
-            part.start < outage.start
-                && part.end > now
-                && matches!(
-                    part.state,
-                    ScheduleState::Unknown | ScheduleState::Switching
-                )
-        });
+            .any(|part| {
+                part.start == outage.end && part.state == ScheduleState::Available
+            });
+        let uncertain_before = parts
+            .iter()
+            .any(|part| {
+                part.start < outage.start && part.end > now
+                    && matches!(
+                        part.state, ScheduleState::Unknown | ScheduleState::Switching
+                    )
+            });
         let suffix = outage.start.timestamp().to_string();
         if outage.start > now && !uncertain_before {
             for &lead in &prefs.lead_minutes {
@@ -409,7 +439,8 @@ pub fn plan_with_reference(
                     prefs,
                 );
                 item.boundary = Some(outage.start);
-                item.expires_at = (outage.start + TimeDelta::minutes(30)).min(outage.end);
+                item.expires_at = (outage.start + TimeDelta::minutes(30))
+                    .min(outage.end);
                 plans.push(item);
             }
         }
@@ -433,74 +464,76 @@ pub fn plan_with_reference(
         .unwrap_or_else(|| ForecastReference::from_snapshot(snapshot));
     let (next, update) = reference.advance(snapshot, now, interval);
     let version = format!("revision-{}", next.revision);
-    let queue_changed = previous.and_then(|old| {
-        let before = old.address.queue.as_deref()?;
-        let after = snapshot.address.queue.as_deref()?;
-        let details = old.address.details.as_ref()?;
-        let check = snapshot.address_check.as_ref()?;
-        (before != after
-            && details.queue.is_some()
-            && address_current
-            && check
-                .queue
-                .as_ref()
-                .is_some_and(|queue| queue.code == after)
-            && snapshot
-                .address
-                .details
-                .as_ref()
-                .is_some_and(|details| details.queue.as_ref() == check.queue.as_ref()))
-        .then_some((before, after))
-    });
-    if prefs.schedule_changes
-        && let Some((before, after)) = queue_changed
-    {
-        plans.push(plan(
-            (key, local_id),
-            snapshot,
-            NotificationKind::QueueChanged,
-            now,
-            &format!("{version}|{after}"),
-            text::queue_changed(before, after),
-            prefs,
-        ));
+    let queue_changed = previous
+        .and_then(|old| {
+            let before = old.address.queue.as_deref()?;
+            let after = snapshot.address.queue.as_deref()?;
+            let details = old.address.details.as_ref()?;
+            let check = snapshot.address_check.as_ref()?;
+            (before != after && details.queue.is_some() && address_current
+                && check.queue.as_ref().is_some_and(|queue| queue.code == after)
+                && snapshot
+                    .address
+                    .details
+                    .as_ref()
+                    .is_some_and(|details| {
+                        details.queue.as_ref() == check.queue.as_ref()
+                    }))
+                .then_some((before, after))
+        });
+    if prefs.schedule_changes && let Some((before, after)) = queue_changed {
+        plans
+            .push(
+                plan(
+                    (key, local_id),
+                    snapshot,
+                    NotificationKind::QueueChanged,
+                    now,
+                    &format!("{version}|{after}"),
+                    text::queue_changed(before, after),
+                    prefs,
+                ),
+            );
     }
     let changed = update.is_some() && prefs.schedule_changes;
     if changed {
-        plans.push(plan(
-            (key, local_id),
-            snapshot,
-            NotificationKind::ScheduleChanged,
-            now,
-            &version,
-            text::schedule_update(&update.unwrap(), now),
-            prefs,
-        ));
+        plans
+            .push(
+                plan(
+                    (key, local_id),
+                    snapshot,
+                    NotificationKind::ScheduleChanged,
+                    now,
+                    &version,
+                    text::schedule_update(&update.unwrap(), now),
+                    prefs,
+                ),
+            );
     }
-    if let Some(old) = previous
-        && (forecast_current || address_current)
-        && prefs.restoration_changes
-        && !changed
-        && queue_changed.is_none()
+    if let Some(old) = previous && (forecast_current || address_current)
+        && prefs.restoration_changes && !changed && queue_changed.is_none()
         && old.source_status == SourceStatus::ReportedUnavailable
         && snapshot.source_status == SourceStatus::ReportedUnavailable
-        && let (Some(before), Some(after)) =
-            (old.expected_restoration, snapshot.expected_restoration)
-        && before != after
+        && let (Some(before), Some(after)) = (
+            old.expected_restoration,
+            snapshot.expected_restoration,
+        ) && before != after
     {
-        plans.push(plan(
-            (key, local_id),
-            snapshot,
-            NotificationKind::RestorationChanged,
-            now,
-            &format!(
-                "{:?}:{}",
-                snapshot.expected_restoration,
-                old.received_at.timestamp_millis()
-            ),
-            text::restoration_changed(before, after),
-            prefs,
-        ));
+        plans
+            .push(
+                plan(
+                    (key, local_id),
+                    snapshot,
+                    NotificationKind::RestorationChanged,
+                    now,
+                    &format!(
+                        "{:?}:{}", snapshot.expected_restoration, old.received_at
+                        .timestamp_millis()
+                    ),
+                    text::restoration_changed(before, after),
+                    prefs,
+                ),
+            );
     }
     plans.sort_by_key(|plan| plan.at);
     plans.dedup_by(|first, second| first.key == second.key);

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "ua.powerwatch.store",
+  "app": {
+    "windows": [{
+      "label": "main", "create": false,
+      "title": "PowerWatch", "width": 540, "height": 960,
+      "minWidth": 360, "minHeight": 640
+    }]
+  },
+  "bundle": { "active": false },
+  "plugins": { "updater": null }
+}

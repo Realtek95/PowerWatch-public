@@ -97,7 +97,8 @@ open class PowerWatchWidget: AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_root,PendingIntent.getActivity(context,100,open,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             val settings=Intent(context,MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("powerwatchSettings",true)
             views.setOnClickPendingIntent(R.id.widget_settings,PendingIntent.getActivity(context,101,settings,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-            views.setViewVisibility(R.id.widget_settings,if(kind=="small")View.GONE else View.VISIBLE)
+            views.setViewVisibility(R.id.widget_settings,if(kind=="small" || kind=="chart")View.GONE else View.VISIBLE)
+            views.setViewVisibility(R.id.widget_refresh,if(kind=="chart")View.GONE else View.VISIBLE)
             val refresh=Intent(context,PowerWatchWidget::class.java).setAction(REFRESH)
             val busy = value?.optBoolean("refreshing",false) == true
             views.setContentDescription(R.id.widget_refresh,context.getString(if(busy)R.string.widget_refreshing else R.string.widget_refresh))

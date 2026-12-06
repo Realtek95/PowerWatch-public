@@ -1,6 +1,6 @@
-use crate::CoreError;
 use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
 use chrono_tz::{Europe::Kyiv, Tz};
+use crate::CoreError;
 pub const LOCAL_ZONE: Tz = Kyiv;
 /// Minute 1440 means next calendar midnight, never "start + 24 hours".
 /// Ambiguous/nonexistent local times require explicit source offsets instead.
@@ -9,11 +9,7 @@ pub fn local_instant(date: NaiveDate, minute: u16) -> Result<DateTime<Utc>, Core
         return Err(CoreError::InvalidTime);
     }
     let (date, minute) = if minute == 1440 {
-        (
-            date.checked_add_days(Days::new(1))
-                .ok_or(CoreError::InvalidTime)?,
-            0,
-        )
+        (date.checked_add_days(Days::new(1)).ok_or(CoreError::InvalidTime)?, 0)
     } else {
         (date, minute)
     };

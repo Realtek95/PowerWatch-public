@@ -1,13 +1,11 @@
 //! In-memory trusted snapshots for local clock projections; persistence is stage 3.
-use crate::{
-    CoreError,
-    dashboard::{Dashboard, build_dashboard},
-    model::ScheduleSnapshot,
-    time::LOCAL_ZONE,
-};
+use std::collections::HashMap;
 use chrono::{DateTime, Days, Utc};
 use serde::Serialize;
-use std::collections::HashMap;
+use crate::{
+    CoreError, dashboard::{Dashboard, build_dashboard},
+    model::ScheduleSnapshot, time::LOCAL_ZONE,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FreshnessStatus {
@@ -39,8 +37,7 @@ impl Freshness {
                     .iter()
                     .flat_map(|part| &part.evidence)
                     .any(|proof| !proof.usable_at(now, chrono::TimeDelta::days(2)))
-            })
-            && value.status == FreshnessStatus::Current
+            }) && value.status == FreshnessStatus::Current
         {
             value.status = FreshnessStatus::Stale;
         }
@@ -53,18 +50,25 @@ impl Freshness {
     ) -> Self {
         let mut value = Self::for_forecast(snapshot, now, interval_minutes);
         if value.status == FreshnessStatus::Current
-            && snapshot.provenance.as_ref().is_some_and(|parts| {
-                parts
-                    .iter()
-                    .flat_map(|part| &part.evidence)
-                    .any(|proof| !proof.usable_at(now, chrono::TimeDelta::days(2)))
-            })
+            && snapshot
+                .provenance
+                .as_ref()
+                .is_some_and(|parts| {
+                    parts
+                        .iter()
+                        .flat_map(|part| &part.evidence)
+                        .any(|proof| !proof.usable_at(now, chrono::TimeDelta::days(2)))
+                })
         {
             value.status = FreshnessStatus::Stale;
         }
         value
     }
-    pub fn assess(received: DateTime<Utc>, now: DateTime<Utc>, interval_minutes: u16) -> Self {
+    pub fn assess(
+        received: DateTime<Utc>,
+        now: DateTime<Utc>,
+        interval_minutes: u16,
+    ) -> Self {
         let age = (now - received).num_seconds();
         let threshold = i64::from(interval_minutes.max(1)) * 120;
         Self {

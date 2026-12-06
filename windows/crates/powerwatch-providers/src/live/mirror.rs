@@ -32,18 +32,12 @@ pub fn parse(
     queue: &Queue,
     now: DateTime<Utc>,
 ) -> Result<SourceSchedule, FetchError> {
-    if data.region_id != region
-        || !data.last_update_status.ok
+    if data.region_id != region || !data.last_update_status.ok
         || data.last_update_status.status != "parsed"
         || data.meta.schema_version.split('.').next() != Some("1")
         || data.meta.content_hash.len() != 64
-        || !data
-            .meta
-            .content_hash
-            .bytes()
-            .all(|value| value.is_ascii_hexdigit())
-        || data.last_updated > now
-        || data.last_update_status.at > now
+        || !data.meta.content_hash.bytes().all(|value| value.is_ascii_hexdigit())
+        || data.last_updated > now || data.last_update_status.at > now
         || now - data.last_updated > TimeDelta::minutes(45)
         || now - data.last_update_status.at > TimeDelta::minutes(45)
     {

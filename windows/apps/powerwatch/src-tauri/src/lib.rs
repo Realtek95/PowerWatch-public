@@ -1,6 +1,9 @@
 //! Thin Tauri IPC boundary; the UI does not implement scheduling rules.
 mod about;
 mod background;
+#[cfg(feature = "microsoft-store")]
+mod store;
+#[cfg_attr(all(windows, feature = "microsoft-store"), path = "updates_store.rs")]
 mod updates;
 use about::{get_app_info, open_app_link, set_automatic_updates};
 mod geography;
@@ -9,21 +12,19 @@ mod desktop;
 mod repository;
 mod text;
 use background::*;
+use std::sync::Mutex;
 use chrono::Days;
 use chrono::{DateTime, NaiveDate, Utc};
 use powerwatch_core::{
-    cache::DashboardCache,
-    dashboard::Dashboard,
+    cache::DashboardCache, dashboard::Dashboard,
     grid::{AddressInput, OperatorSelection, Queue},
-    model::CatalogEntry,
-    monitoring::MonitoringSettings,
+    model::CatalogEntry, monitoring::MonitoringSettings,
     session::{SessionError, SessionState},
 };
 use powerwatch_providers::ProviderError;
 use powerwatch_storage::{ArchiveView, StorageError, Store, address_key};
 use repository::Repository;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
 use tauri::Manager;
 /// Expose stable error codes, never technical exception text, to the UI.
 #[derive(Debug, Serialize)]
@@ -38,9 +39,7 @@ impl From<powerwatch_providers::http::FetchError> for CommandError {
 }
 impl From<StorageError> for CommandError {
     fn from(_: StorageError) -> Self {
-        Self {
-            code: "storage_error",
-        }
+        Self { code: "storage_error" }
     }
 }
 impl From<ProviderError> for CommandError {
@@ -56,6 +55,7 @@ struct AppState {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RuntimeInfo {
+    updates_managed_by_store: bool,
     start_in_settings: bool,
     platform: &'static str,
     developer_tools: bool,
@@ -88,10 +88,7 @@ fn set_view_preferences(
             code: "invalid_selection",
         });
     }
-    state
-        .repo()?
-        .store
-        .set_setting("view_preferences", &preferences)?;
+    state.repo()?.store.set_setting("view_preferences", &preferences)?;
     Ok(())
 }
 #[tauri::command(async)]
@@ -104,6 +101,7 @@ fn get_runtime_info(
         false
     };
     Ok(RuntimeInfo {
+        updates_managed_by_store: updates::managed_by_store(),
         start_in_settings: settings,
         platform: "windows",
         developer_tools: false,
@@ -135,15 +133,14 @@ fn project_dashboard(
             })
             .collect::<Result<Vec<_>, StorageError>>()?
     };
-    let ids: Vec<_> = session
-        .addresses
-        .iter()
-        .map(|saved| saved.id.as_str())
-        .collect();
+    let ids: Vec<_> = session.addresses.iter().map(|saved| saved.id.as_str()).collect();
     let refresh_pending = state.repo()?.store.manual_refresh_pending(&address_id)?;
-    let mut cache = state.cache.lock().map_err(|_| CommandError {
-        code: "internal_error",
-    })?;
+    let mut cache = state
+        .cache
+        .lock()
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?;
     cache.retain_addresses(&ids);
     for (id, snapshot) in snapshots {
         if let Some(snapshot) = snapshot {
@@ -153,11 +150,7 @@ fn project_dashboard(
     let mut dashboard = cache
         .project(&address_id, day_offset, now, session.check_interval_minutes)
         .map_err(|_| CommandError {
-            code: if refresh_pending {
-                "refresh_queued"
-            } else {
-                "projection_expired"
-            },
+            code: if refresh_pending { "refresh_queued" } else { "projection_expired" },
         })?;
     dashboard.refresh_pending = refresh_pending;
     drop(cache);
@@ -190,9 +183,12 @@ fn project_dashboard(
 }
 impl AppState {
     fn repo(&self) -> Result<std::sync::MutexGuard<'_, Repository>, CommandError> {
-        let mut repository = self.repository.lock().map_err(|_| CommandError {
-            code: "internal_error",
-        })?;
+        let mut repository = self
+            .repository
+            .lock()
+            .map_err(|_| CommandError {
+                code: "internal_error",
+            })?;
         repository.book = repository.store.load_book()?;
         Ok(repository)
     }
@@ -225,9 +221,7 @@ fn set_monitoring(
     monitoring: MonitoringSettings,
     state: tauri::State<'_, AppState>,
 ) -> Result<SessionState, CommandError> {
-    state
-        .repo()?
-        .update(|book| book.set_monitoring(interval, monitoring), None)
+    state.repo()?.update(|book| book.set_monitoring(interval, monitoring), None)
 }
 #[tauri::command]
 fn get_oblasts() -> Vec<CatalogEntry> {
@@ -249,9 +243,7 @@ fn get_operators(oblast_id: Option<String>) -> Vec<CatalogEntry> {
     powerwatch_providers::registry::all()
         .iter()
         .filter(|item| {
-            oblast_id
-                .as_ref()
-                .is_none_or(|id| item.operator.oblast_ids.contains(id))
+            oblast_id.as_ref().is_none_or(|id| item.operator.oblast_ids.contains(id))
         })
         .map(|item| CatalogEntry {
             id: item.operator.id.clone(),
@@ -260,22 +252,26 @@ fn get_operators(oblast_id: Option<String>) -> Vec<CatalogEntry> {
         .collect()
 }
 #[tauri::command]
-async fn get_operator_groups(operator_id: String) -> Result<Vec<CatalogEntry>, CommandError> {
+async fn get_operator_groups(
+    operator_id: String,
+) -> Result<Vec<CatalogEntry>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let groups = powerwatch_providers::live::service::LiveService::shared()?
-            .groups(&operator_id, Utc::now())?;
-        Ok(groups
-            .into_iter()
-            .map(|id| CatalogEntry {
-                name: id.clone(),
-                id,
-            })
-            .collect())
-    })
-    .await
-    .map_err(|_| CommandError {
-        code: "internal_error",
-    })?
+            let groups = powerwatch_providers::live::service::LiveService::shared()?
+                .groups(&operator_id, Utc::now())?;
+            Ok(
+                groups
+                    .into_iter()
+                    .map(|id| CatalogEntry {
+                        name: id.clone(),
+                        id,
+                    })
+                    .collect(),
+            )
+        })
+        .await
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -298,43 +294,45 @@ async fn resolve_address_group(
     request: AddressResolveRequest,
 ) -> Result<serde_json::Value, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let verified = powerwatch_providers::live::service::LiveService::shared()?
-            .resolve_address(
-                &request.operator_id,
-                &request.settlement_id,
-                &request.input,
-                Utc::now(),
-            )?;
-        Ok(serde_json::json!(
-            { "streetId" : verified.catalog.street_id, "houseId" : verified
-            .catalog.house_id, "queue" : verified.queue.map(| queue | queue.code)
-            }
-        ))
-    })
-    .await
-    .map_err(|_| CommandError {
-        code: "internal_error",
-    })?
+            let verified = powerwatch_providers::live::service::LiveService::shared()?
+                .resolve_address(
+                    &request.operator_id,
+                    &request.settlement_id,
+                    &request.input,
+                    Utc::now(),
+                )?;
+            Ok(
+                serde_json::json!(
+                    { "streetId" : verified.catalog.street_id, "houseId" : verified
+                    .catalog.house_id, "queue" : verified.queue.map(| queue | queue.code)
+                    }
+                ),
+            )
+        })
+        .await
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?
 }
 #[tauri::command]
 async fn preview_address_group(
     request: AddressGroupRequest,
 ) -> Result<Option<String>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let verified = powerwatch_providers::live::service::LiveService::shared()?
-            .confirm_address(
-                &request.operator_id,
-                &request.settlement_id,
-                &request.input,
-                (&request.street_id, &request.house_id),
-                Utc::now(),
-            )?;
-        Ok(verified.queue.map(|queue| queue.code))
-    })
-    .await
-    .map_err(|_| CommandError {
-        code: "internal_error",
-    })?
+            let verified = powerwatch_providers::live::service::LiveService::shared()?
+                .confirm_address(
+                    &request.operator_id,
+                    &request.settlement_id,
+                    &request.input,
+                    (&request.street_id, &request.house_id),
+                    Utc::now(),
+                )?;
+            Ok(verified.queue.map(|queue| queue.code))
+        })
+        .await
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -349,28 +347,32 @@ async fn search_address_catalog(
     request: AddressCatalogQuery,
 ) -> Result<Vec<CatalogEntry>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let service = powerwatch_providers::live::service::LiveService::shared()?;
-        Ok(if let Some(street) = request.street_id {
-            service.address_houses(
-                &request.operator_id,
-                &request.settlement_id,
-                &street,
-                &request.query,
-                Utc::now(),
-            )?
-        } else {
-            service.address_streets(
-                &request.operator_id,
-                &request.settlement_id,
-                &request.query,
-                Utc::now(),
-            )?
+            let service = powerwatch_providers::live::service::LiveService::shared()?;
+            Ok(
+                if let Some(street) = request.street_id {
+                    service
+                        .address_houses(
+                            &request.operator_id,
+                            &request.settlement_id,
+                            &street,
+                            &request.query,
+                            Utc::now(),
+                        )?
+                } else {
+                    service
+                        .address_streets(
+                            &request.operator_id,
+                            &request.settlement_id,
+                            &request.query,
+                            Utc::now(),
+                        )?
+                },
+            )
         })
-    })
-    .await
-    .map_err(|_| CommandError {
-        code: "internal_error",
-    })?
+        .await
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,17 +414,21 @@ async fn save_manual_address(
         }
         let value = input.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
-            geography::open(&directory, &oblast)?.validate(&oblast, &reference, &value)?;
-            Ok(())
-        })
-        .await
-        .map_err(|_| CommandError {
-            code: "internal_error",
-        })??;
+                geography::open(&directory, &oblast)?
+                    .validate(&oblast, &reference, &value)?;
+                Ok(())
+            })
+            .await
+            .map_err(|_| CommandError {
+                code: "internal_error",
+            })??;
     }
     let territory = match (oblast_id, settlement_id) {
         (Some(oblast), Some(settlement)) => {
-            let (oblast, name) = powerwatch_providers::catalog::resolve(&oblast, &settlement)
+            let (oblast, name) = powerwatch_providers::catalog::resolve(
+                    &oblast,
+                    &settlement,
+                )
                 .ok_or(SessionError::InvalidSelection)?;
             if input.oblast.trim() != oblast.name || input.settlement.trim() != name {
                 return Err(SessionError::InvalidSelection.into());
@@ -430,8 +436,8 @@ async fn save_manual_address(
             Some((oblast, Some(settlement)))
         }
         (Some(id), None) => {
-            let oblast =
-                powerwatch_providers::catalog::oblast(&id).ok_or(SessionError::InvalidSelection)?;
+            let oblast = powerwatch_providers::catalog::oblast(&id)
+                .ok_or(SessionError::InvalidSelection)?;
             if input.oblast.trim() != oblast.name {
                 return Err(SessionError::InvalidSelection.into());
             }
@@ -441,15 +447,19 @@ async fn save_manual_address(
         (None, Some(_)) => return Err(SessionError::InvalidSelection.into()),
     };
     let verification_input = input.clone();
-    let operator_selection =
-        tauri::async_runtime::spawn_blocking(move || -> Result<_, CommandError> {
+    let operator_selection = tauri::async_runtime::spawn_blocking(move || -> Result<
+            _,
+            CommandError,
+        > {
             match operator_id {
                 Some(id) => {
                     let record = powerwatch_providers::registry::find(&id)
                         .ok_or(SessionError::InvalidSelection)?;
                     if territory
                         .as_ref()
-                        .is_some_and(|(oblast, _)| !record.operator.oblast_ids.contains(&oblast.id))
+                        .is_some_and(|(oblast, _)| {
+                            !record.operator.oblast_ids.contains(&oblast.id)
+                        })
                     {
                         return Err(SessionError::InvalidSelection.into());
                     }
@@ -484,10 +494,7 @@ async fn save_manual_address(
                         territory,
                         Some(OperatorSelection {
                             operator: record.operator.clone(),
-                            queue: queue.map(|code| Queue {
-                                operator_id: id,
-                                code,
-                            }),
+                            queue: queue.map(|code| Queue { operator_id: id, code }),
                         }),
                         verification,
                     ))
@@ -503,29 +510,37 @@ async fn save_manual_address(
             code: "internal_error",
         })??;
     let (territory, selection, verification) = operator_selection;
-    state.repo()?.update(
-        |book| {
-            let saved =
-                book.save_manual(input, territory, &label, editing_id.as_deref(), selection)?;
-            let id = saved
-                .active_address_id
-                .as_deref()
-                .ok_or(SessionError::AddressNotFound)?
-                .to_owned();
-            if let Some(reference) = geographic {
-                book.set_geographic(&id, reference)?;
-            }
-            if let Some(verification) = verification {
+    state
+        .repo()?
+        .update(
+            |book| {
+                let saved = book
+                    .save_manual(
+                        input,
+                        territory,
+                        &label,
+                        editing_id.as_deref(),
+                        selection,
+                    )?;
                 let id = saved
                     .active_address_id
-                    .ok_or(SessionError::AddressNotFound)?;
-                book.confirm_address(&id, verification)
-            } else {
-                Ok(book.state())
-            }
-        },
-        None,
-    )
+                    .as_deref()
+                    .ok_or(SessionError::AddressNotFound)?
+                    .to_owned();
+                if let Some(reference) = geographic {
+                    book.set_geographic(&id, reference)?;
+                }
+                if let Some(verification) = verification {
+                    let id = saved
+                        .active_address_id
+                        .ok_or(SessionError::AddressNotFound)?;
+                    book.confirm_address(&id, verification)
+                } else {
+                    Ok(book.state())
+                }
+            },
+            None,
+        )
 }
 #[tauri::command]
 fn activate_address(
@@ -550,11 +565,7 @@ fn delete_address(
             code: "internal_error",
         })?
         .retain_addresses(
-            &session
-                .addresses
-                .iter()
-                .map(|saved| saved.id.as_str())
-                .collect::<Vec<_>>(),
+            &session.addresses.iter().map(|saved| saved.id.as_str()).collect::<Vec<_>>(),
         );
     Ok(session)
 }
@@ -563,9 +574,7 @@ fn complete_onboarding(
     interval: u16,
     state: tauri::State<'_, AppState>,
 ) -> Result<SessionState, CommandError> {
-    state
-        .repo()?
-        .update(|book| book.complete_onboarding(interval), None)
+    state.repo()?.update(|book| book.complete_onboarding(interval), None)
 }
 #[tauri::command]
 async fn get_dashboard(
@@ -575,9 +584,14 @@ async fn get_dashboard(
 ) -> Result<Dashboard, CommandError> {
     let saved = state.repo()?.book.get(&address_id)?.clone();
     if saved.address.provider_id == "manual"
-        && saved.address.details.as_ref().is_none_or(|details| {
-            details.queue.is_none() && details.selection.as_ref().is_none_or(|s| s.queue.is_none())
-        })
+        && saved
+            .address
+            .details
+            .as_ref()
+            .is_none_or(|details| {
+                details.queue.is_none()
+                    && details.selection.as_ref().is_none_or(|s| s.queue.is_none())
+            })
     {
         return Err(CommandError {
             code: "unresolved_address",
@@ -597,23 +611,21 @@ async fn get_dashboard(
             .store
             .forecast_context(&address_key(&saved), Utc::now())?;
         tauri::async_runtime::spawn_blocking(move || -> Result<Dashboard, ProviderError> {
-            if day_offset > 1 {
-                return Err(powerwatch_core::CoreError::MissingDay.into());
-            }
-            let snapshot = powerwatch_providers::live::service::LiveService::shared()?
-                .refresh_with_previous(&address, Utc::now(), previous.as_ref())?;
-            let now = Utc::now();
-            let date = now
-                .with_timezone(&powerwatch_core::time::LOCAL_ZONE)
-                .date_naive()
-                .checked_add_days(Days::new(day_offset))
-                .ok_or(powerwatch_core::CoreError::InvalidTime)?;
-            Ok(powerwatch_core::dashboard::build_dashboard(
-                snapshot, date, now,
-            )?)
-        })
-        .await
-        .unwrap_or(Err(ProviderError::Unavailable))
+                if day_offset > 1 {
+                    return Err(powerwatch_core::CoreError::MissingDay.into());
+                }
+                let snapshot = powerwatch_providers::live::service::LiveService::shared()?
+                    .refresh_with_previous(&address, Utc::now(), previous.as_ref())?;
+                let now = Utc::now();
+                let date = now
+                    .with_timezone(&powerwatch_core::time::LOCAL_ZONE)
+                    .date_naive()
+                    .checked_add_days(Days::new(day_offset))
+                    .ok_or(powerwatch_core::CoreError::InvalidTime)?;
+                Ok(powerwatch_core::dashboard::build_dashboard(snapshot, date, now)?)
+            })
+            .await
+            .unwrap_or(Err(ProviderError::Unavailable))
     };
     let now = state.now()?;
     let mut repository = state.repo()?;
@@ -638,9 +650,7 @@ async fn get_dashboard(
                     &current.address,
                     powerwatch_runtime::next_poll_at(now, interval, failures, true),
                 )?;
-                repository
-                    .store
-                    .complete_poll(&key, now, due, Some(error.code()))?;
+                repository.store.complete_poll(&key, now, due, Some(error.code()))?;
                 Err(error.into())
             }
             Ok(mut dashboard) => {
@@ -649,26 +659,33 @@ async fn get_dashboard(
                 let mut preferences = repository.store.notification_preferences()?;
                 preferences.enabled &= current.notifications_enabled;
                 let plans = powerwatch_notifications::plan_snapshot(
-                    &key,
-                    &saved.id,
-                    &dashboard.snapshot,
-                    previous.as_ref(),
-                    now,
-                    interval,
-                    &preferences,
-                )
-                .map_err(|_| CommandError {
-                    code: "invalid_data",
-                })?;
-                repository.store.ingest_with_plans(
-                    &key,
-                    dashboard.snapshot.clone(),
-                    now,
-                    Some(&plans),
-                )?;
+                        &key,
+                        &saved.id,
+                        &dashboard.snapshot,
+                        previous.as_ref(),
+                        now,
+                        interval,
+                        &preferences,
+                    )
+                    .map_err(|_| CommandError {
+                        code: "invalid_data",
+                    })?;
+                repository
+                    .store
+                    .ingest_with_plans(
+                        &key,
+                        dashboard.snapshot.clone(),
+                        now,
+                        Some(&plans),
+                    )?;
                 repository.book = repository.store.load_book()?;
                 let failed = dashboard.snapshot.forecast_error.is_some();
-                let due = powerwatch_runtime::next_poll_at(now, interval, failures, failed);
+                let due = powerwatch_runtime::next_poll_at(
+                    now,
+                    interval,
+                    failures,
+                    failed,
+                );
                 let due = if failed {
                     powerwatch_runtime::retry_after_source_pauses(
                         &repository.store,
@@ -678,12 +695,14 @@ async fn get_dashboard(
                 } else {
                     due
                 };
-                repository.store.complete_poll(
-                    &key,
-                    now,
-                    due,
-                    dashboard.snapshot.forecast_error.as_deref(),
-                )?;
+                repository
+                    .store
+                    .complete_poll(
+                        &key,
+                        now,
+                        due,
+                        dashboard.snapshot.forecast_error.as_deref(),
+                    )?;
                 Ok(dashboard)
             }
         }
@@ -692,19 +711,13 @@ async fn get_dashboard(
     drop(repository);
     let dashboard = match result {
         Ok(dashboard) => dashboard,
-        Err(error)
-            if matches!(
-                error.code,
-                "source_unavailable"
-                    | "source_network"
-                    | "source_access_denied"
-                    | "source_request_rejected"
-                    | "source_timeout"
-                    | "source_limited"
-                    | "invalid_data"
-                    | "empty_response"
-            ) =>
-        {
+        Err(
+            error,
+        ) if matches!(
+            error.code, "source_unavailable" | "source_network" | "source_access_denied"
+            | "source_request_rejected" | "source_timeout" | "source_limited" |
+            "invalid_data" | "empty_response"
+        ) => {
             return project_dashboard(address_id, day_offset, state).or(Err(error));
         }
         Err(error) => return Err(error),
@@ -726,18 +739,19 @@ fn get_archive(
 ) -> Result<ArchiveView, CommandError> {
     let now = state.now()?;
     let mut repository = state.repo()?;
-    let preferred = key.or_else(|| {
-        repository
-            .book
-            .state()
-            .addresses
-            .iter()
-            .find(|entry| Some(&entry.id) == repository.book.state().active_address_id.as_ref())
-            .map(address_key)
-    });
-    Ok(repository
-        .store
-        .archive_view(preferred.as_deref(), date, now)?)
+    let preferred = key
+        .or_else(|| {
+            repository
+                .book
+                .state()
+                .addresses
+                .iter()
+                .find(|entry| {
+                    Some(&entry.id) == repository.book.state().active_address_id.as_ref()
+                })
+                .map(address_key)
+        });
+    Ok(repository.store.archive_view(preferred.as_deref(), date, now)?)
 }
 /// Android's entry point returns no Result, so a startup error is handled here
 /// rather than discarded by the generated JNI wrapper.
@@ -751,17 +765,23 @@ fn mobile_main() {
 /// Start the local shell with live sources and the actual UTC clock.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(not(feature = "microsoft-store"))]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
-    }));
+    let builder = builder
+        .plugin(
+            tauri_plugin_single_instance::init(|app, _, _| {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }),
+        );
+    #[cfg(not(feature = "microsoft-store"))]
     let builder = builder
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_autostart::Builder::new().build());
+    let builder = builder
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let keep = window
@@ -783,80 +803,69 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         });
-    let builder = builder.setup(|app| {
-        let directory = app.path().app_data_dir()?;
-        std::fs::create_dir_all(&directory)?;
-        let mut store = Store::open(directory.join("powerwatch-development.sqlite3"))?;
-        let _ = store.maintain(Utc::now());
-        let _ = geography::prune_catalogs(&directory.join("address-catalog"));
-        powerwatch_runtime::configure_http_policy(
-            &directory.join("powerwatch-development.sqlite3"),
-        )?;
-        let book = store.load_book()?;
-        let mut cache = DashboardCache::default();
-        for saved in &book.state().addresses {
-            if let Some(mut snapshot) = store
-                .cached(&address_key(saved))?
-                .filter(|snapshot| !snapshot.is_demo)
-            {
-                snapshot.address.label = saved.address.label.clone();
-                cache.record(&saved.id, snapshot);
+    let builder = builder
+        .setup(|app| {
+            #[cfg(feature = "microsoft-store")]
+            let directory = store::data_directory()?;
+            #[cfg(not(feature = "microsoft-store"))]
+            let directory = app.path().app_data_dir()?;
+            #[cfg(feature = "microsoft-store")]
+            let catalog_directory = store::cache_directory()?.join("address-catalog");
+            #[cfg(not(feature = "microsoft-store"))]
+            let catalog_directory = directory.join("address-catalog");
+            std::fs::create_dir_all(&directory)?;
+            let mut store = Store::open(
+                directory.join("powerwatch-development.sqlite3"),
+            )?;
+            let _ = store.maintain(Utc::now());
+            let _ = geography::prune_catalogs(&catalog_directory);
+            powerwatch_runtime::configure_http_policy(
+                &directory.join("powerwatch-development.sqlite3"),
+            )?;
+            let book = store.load_book()?;
+            let mut cache = DashboardCache::default();
+            for saved in &book.state().addresses {
+                if let Some(mut snapshot) = store
+                    .cached(&address_key(saved))?
+                    .filter(|snapshot| !snapshot.is_demo)
+                {
+                    snapshot.address.label = saved.address.label.clone();
+                    cache.record(&saved.id, snapshot);
+                }
             }
-        }
-        app.manage(AppState {
-            catalog_directory: directory.join("address-catalog"),
-            repository: Mutex::new(Repository { store, book }),
-            cache: Mutex::new(cache),
+            app.manage(AppState {
+                catalog_directory,
+                repository: Mutex::new(Repository { store, book }),
+                cache: Mutex::new(cache),
+            });
+            app.manage(updates::UpdateState::default());
+            updates::maintain_cache(app.handle());
+            #[cfg(all(windows, feature = "microsoft-store"))] store::setup_window(app)?;
+            #[cfg(windows)] desktop::setup(app)?;
+            #[cfg(target_os = "android")]
+            android::configure(
+                app.handle(),
+                &directory.join("powerwatch-development.sqlite3"),
+            )?;
+            Ok(())
         });
-        app.manage(updates::UpdateState::default());
-        updates::maintain_cache(app.handle());
-        #[cfg(windows)]
-        desktop::setup(app)?;
-        #[cfg(target_os = "android")]
-        android::configure(
-            app.handle(),
-            &directory.join("powerwatch-development.sqlite3"),
-        )?;
-        Ok(())
-    });
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        get_app_info,
-        set_automatic_updates,
-        open_app_link,
-        updates::check_updates,
-        updates::get_update_status,
-        updates::download_update,
-        updates::install_update,
-        get_background_status,
-        open_background_settings,
-        open_exact_reminder_settings,
-        clear_notification_journal,
-        set_notification_preferences,
-        set_address_options,
-        set_platform_settings,
-        test_notification,
-        get_session,
-        get_view_preferences,
-        set_view_preferences,
-        get_archive,
-        set_monitoring,
-        get_runtime_info,
-        project_dashboard,
-        get_oblasts,
-        get_operators,
-        get_address_lookup_support,
-        get_operator_groups,
-        get_local_settlements,
-        get_country_catalog,
-        save_manual_address,
-        search_address_catalog,
-        preview_address_group,
-        resolve_address_group,
-        activate_address,
-        delete_address,
-        complete_onboarding,
-        get_dashboard
-    ]);
+    let builder = builder
+        .invoke_handler(
+            tauri::generate_handler![
+                get_app_info, set_automatic_updates, open_app_link,
+                updates::check_updates, updates::get_update_status,
+                updates::download_update, updates::install_update, get_background_status,
+                open_background_settings, open_exact_reminder_settings,
+                clear_notification_journal, set_notification_preferences,
+                set_address_options, set_platform_settings, test_notification,
+                get_session, get_view_preferences, set_view_preferences, get_archive,
+                set_monitoring, get_runtime_info, project_dashboard, get_oblasts,
+                get_operators, get_address_lookup_support, get_operator_groups,
+                get_local_settlements, get_country_catalog, save_manual_address,
+                search_address_catalog, preview_address_group, resolve_address_group,
+                activate_address, delete_address, complete_onboarding, get_dashboard
+            ],
+        );
     builder.run(tauri::generate_context!())?;
     Ok(())
 }

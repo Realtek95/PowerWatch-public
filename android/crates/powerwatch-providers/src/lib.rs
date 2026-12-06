@@ -4,13 +4,13 @@ pub mod http;
 pub mod live;
 pub mod registry;
 mod text;
+use std::{future::Future, pin::Pin};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use powerwatch_core::{
     dashboard::{Dashboard, build_dashboard},
     model::{Address, CatalogEntry, ScheduleSnapshot},
     time::LOCAL_ZONE,
 };
-use std::{future::Future, pin::Pin};
 use thiserror::Error;
 pub type ProviderResult<T> = Result<T, ProviderError>;
 /// Shared executor boundary; fixtures implement it only in private test support.
@@ -30,7 +30,9 @@ pub trait SnapshotSource: Send + Sync {
         self.snapshot_for(address, now, previous)
     }
 }
-pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = ProviderResult<T>> + Send + 'a>>;
+pub type ProviderFuture<'a, T> = Pin<
+    Box<dyn Future<Output = ProviderResult<T>> + Send + 'a>,
+>;
 /// Technical failures are mapped to Ukrainian messages at the presentation edge.
 #[derive(Debug, Error)]
 pub enum ProviderError {
@@ -73,7 +75,10 @@ impl ProviderError {
 pub trait ScheduleProvider: Send + Sync {
     fn id(&self) -> &str;
     fn settlements(&self) -> ProviderFuture<'_, Vec<CatalogEntry>>;
-    fn streets<'a>(&'a self, settlement_id: &'a str) -> ProviderFuture<'a, Vec<CatalogEntry>>;
+    fn streets<'a>(
+        &'a self,
+        settlement_id: &'a str,
+    ) -> ProviderFuture<'a, Vec<CatalogEntry>>;
     fn houses<'a>(&'a self, street_id: &'a str) -> ProviderFuture<'a, Vec<Address>>;
     fn fetch<'a>(
         &'a self,
@@ -98,9 +103,5 @@ pub async fn load_dashboard(
         .checked_add_days(Days::new(1))
         .ok_or(powerwatch_core::CoreError::InvalidTime)?;
     let snapshot = provider.fetch(address_id, &[today, tomorrow], now).await?;
-    Ok(build_dashboard(
-        snapshot,
-        if day_offset == 0 { today } else { tomorrow },
-        now,
-    )?)
+    Ok(build_dashboard(snapshot, if day_offset == 0 { today } else { tomorrow }, now)?)
 }

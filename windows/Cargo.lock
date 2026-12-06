@@ -2950,7 +2950,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "powerwatch-addresses"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "flate2",
  "lzma-rust2",
@@ -2964,7 +2964,7 @@ dependencies = [
 
 [[package]]
 name = "powerwatch-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "powerwatch-addresses",
@@ -2983,11 +2983,12 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "windows",
 ]
 
 [[package]]
 name = "powerwatch-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2998,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "powerwatch-notifications"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "powerwatch-core",
@@ -3009,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "powerwatch-providers"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "powerwatch-core",
@@ -3024,7 +3025,7 @@ dependencies = [
 
 [[package]]
 name = "powerwatch-runtime"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "powerwatch-core",
@@ -3038,7 +3039,7 @@ dependencies = [
 
 [[package]]
 name = "powerwatch-storage"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "powerwatch-core",
@@ -3051,7 +3052,7 @@ dependencies = [
 
 [[package]]
 name = "powerwatch-updates"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

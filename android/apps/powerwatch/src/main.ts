@@ -51,6 +51,7 @@ import {
   sourceReportMarkup,
 } from "./components/diagnostics";
 import { retainFocus } from "./components/focus";
+import { timelineMarkup, updateTimelineClock } from "./components/timeline";
 import { MonitoringSettingsForm } from "./components/monitoring-settings";
 import {
   toggle,
@@ -148,28 +149,12 @@ function currentNow(): number {
     ? Date.parse(data.now) + performance.now() - receivedAt
     : clockAnchor + performance.now() - receivedAt;
 }
-function segmentLabel(value: Dashboard, index: number): string {
-  const interval = value.selectedDay.intervals[index];
-  return interval
-    ? `${formatRange(interval)} · ${uk.states[interval.state]} · ${formatDuration((Date.parse(interval.end) - Date.parse(interval.start)) / 1000)}`
-    : "";
-}
 function errorMessage(): string {
   return errorCode ? uk.errors[errorCode] : "";
 }
 
 function scheduleMarkup(value: Dashboard, archiveMode = false): string {
-  const bands = value.bands
-    .map(
-      (
-        band,
-      ) => `<div class="half-day"><div class="half-label">${band.label}</div><div class="band-body">
-    <div class="ticks">${band.ticks.map((tick) => `<span style="top:${tick.position * 100}%">${html(tick.label)}</span>`).join("")}</div>
-    <div class="track">${band.segments.map((segment) => `<button class="segment ${segment.state}" style="top:${segment.top * 100}%;height:${segment.height * 100}%" data-interval="${segment.intervalIndex}" aria-label="${html(segmentLabel(value, segment.intervalIndex))}"><span class="segment-pattern"></span></button>`).join("")}
-    <div class="now-marker" data-band-start="${band.start}" data-band-end="${band.end}" hidden><span></span><b></b></div></div>
-    </div></div>`,
-    )
-    .join("");
+  const bands = timelineMarkup(value);
   return `<section class="card schedule-card" aria-labelledby="schedule-title">
     <div class="section-heading"><h2 id="schedule-title">${icon("calendar")}${uk.schedule}</h2>${archiveMode ? "" : `<div class="day-tabs" role="group" aria-label="${uk.schedule}">${[uk.today, uk.tomorrow].map((name, i) => `<button data-day="${i}" aria-pressed="${dayOffset === i}" class="${dayOffset === i ? "selected" : ""}">${name}</button>`).join("")}</div>`}</div>
     <div class="schedule-toolbar"><span>${html(formatDate(value.selectedDay.date))}</span><div class="view-tabs"><button data-mode="scale" aria-pressed="${mode === "scale"}">${uk.scale}</button><button data-mode="list" aria-pressed="${mode === "list"}">${uk.list}</button></div></div>
@@ -475,13 +460,13 @@ function render(): void {
     if (backgroundPreferences)
       backgroundContainer.replaceChildren(backgroundPreferences);
     else new NotificationSettingsForm(backgroundContainer, "notifications");
-    const platformContainer = shell.querySelector<HTMLElement>(
-      "#platform-preferences",
-    );
-    if (platformContainer) {
-      if (savedPlatform) platformContainer.replaceChildren(savedPlatform);
-      else new NotificationSettingsForm(platformContainer, "background");
-    }
+  }
+  const platformContainer = shell.querySelector<HTMLElement>(
+    "#platform-preferences",
+  );
+  if (platformContainer) {
+    if (savedPlatform) platformContainer.replaceChildren(savedPlatform);
+    else new NotificationSettingsForm(platformContainer, "background");
   }
   restoreFocus();
   refreshCarousels(shell, archiveScroll);
@@ -562,6 +547,7 @@ function syncUpdateSurface(): void {
   }
 }
 async function checkForUpdates(automatic: boolean): Promise<void> {
+  if (runtime.updatesManagedByStore) return;
   await updateFlow.check(automatic);
   if (!automatic) void loadAbout();
 }
@@ -726,14 +712,7 @@ function tick(): void {
       ) + ` ${uk.ago}`;
   const clock = document.querySelector("[data-clock]");
   if (clock) clock.textContent = formatTime(now);
-  document.querySelectorAll<HTMLElement>(".now-marker").forEach((marker) => {
-    const start = Date.parse(marker.dataset.bandStart ?? "");
-    const end = Date.parse(marker.dataset.bandEnd ?? "");
-    marker.hidden = now < start || now >= end;
-    marker.style.top = `${((now - start) / (end - start)) * 100}%`;
-    const label = marker.querySelector("b");
-    if (label) label.textContent = formatTime(now);
-  });
+  updateTimelineClock(app, now);
   if (
     !projectionExpired &&
     (Math.floor(now / 60000) !== Math.floor(Date.parse(data.now) / 60000) ||
@@ -1077,19 +1056,36 @@ void Promise.all([getSession(), getRuntimeInfo(), getViewPreferences()])
       render();
       void loadAbout();
     }
-    if (isTauri()) void updateFlow.restore().then(() => checkForUpdates(true));
+    if (isTauri() && !info.updatesManagedByStore) {
+      void updateFlow.restore().then(() => checkForUpdates(true));
+      setInterval(() => void checkForUpdates(true), 3_600_000);
+    }
   })
   .catch(() => {
     errorCode = "invalid_data";
     render();
   });
 setInterval(tick, 1000);
+// Resize only the local scale: keep forms/dialogs and never start a check.
+let timelineResize: ReturnType<typeof setTimeout> | undefined;
+window.addEventListener("resize", () => {
+  clearTimeout(timelineResize);
+  timelineResize = setTimeout(() => {
+    if (!app.isConnected) return;
+    const value = page === "history" ? archiveView?.dashboard : data;
+    const bands = app.querySelector<HTMLElement>(".day-bands");
+    if (!value || !bands) return;
+    const restoreFocus = retainFocus(bands);
+    bands.innerHTML = timelineMarkup(value);
+    restoreFocus();
+    tick();
+  }, 120);
+});
 setInterval(() => {
   if (runtime.localProjection) void updateProjection();
 }, 5000);
 
 if (isTauri()) {
-  setInterval(() => void checkForUpdates(true), 3_600_000);
   void listen<UpdateResult>("update-state", ({ payload }) =>
     updateFlow.accept(payload),
   );
@@ -1100,7 +1096,11 @@ if (isTauri()) {
     updateFlow.progress(payload),
   );
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void updateFlow.restore();
+    if (
+      document.visibilityState === "visible" &&
+      !runtime.updatesManagedByStore
+    )
+      void updateFlow.restore();
   });
   void listen(
     "notification-permission-changed",

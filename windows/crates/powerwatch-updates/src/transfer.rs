@@ -3,10 +3,8 @@ use crate::{MAX_PACKAGE, ReleaseAsset, ReleaseClient, UpdateError, valid_asset_u
 use reqwest::{StatusCode, header};
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
-    io::{Read, Seek, SeekFrom, Write},
-    path::Path,
-    time::Duration,
+    fs, io::{Read, Seek, SeekFrom, Write},
+    path::Path, time::Duration,
 };
 #[derive(Clone, Copy)]
 pub enum TransferStage {
@@ -32,7 +30,9 @@ impl ReleaseClient {
         progress: impl FnMut(u64, u64),
         stage: impl FnMut(TransferStage),
     ) -> Result<(), UpdateError> {
-        if !valid_asset_url(&asset.url, repository) || asset.size == 0 || asset.size > MAX_PACKAGE {
+        if !valid_asset_url(&asset.url, repository) || asset.size == 0
+            || asset.size > MAX_PACKAGE
+        {
             return Err(UpdateError::Invalid);
         }
         self.download_from(asset, path, progress, stage, Duration::from_secs(2))
@@ -48,12 +48,13 @@ impl ReleaseClient {
         if path.try_exists().map_err(|_| UpdateError::Storage)? {
             return Err(UpdateError::Storage);
         }
-        let partial = path.with_extension(format!(
-            "{}.part",
-            path.extension()
-                .and_then(|s| s.to_str())
-                .ok_or(UpdateError::Invalid)?
-        ));
+        let partial = path
+            .with_extension(
+                format!(
+                    "{}.part", path.extension().and_then(| s | s.to_str())
+                    .ok_or(UpdateError::Invalid) ?
+                ),
+            );
         if fs::symlink_metadata(&partial).is_ok_and(|m| !m.file_type().is_file()) {
             return Err(UpdateError::Storage);
         }
@@ -124,8 +125,7 @@ impl ReleaseClient {
                 }
             } else if size > 0 {
                 file.set_len(0).map_err(|_| UpdateError::Storage)?;
-                file.seek(SeekFrom::Start(0))
-                    .map_err(|_| UpdateError::Storage)?;
+                file.seek(SeekFrom::Start(0)).map_err(|_| UpdateError::Storage)?;
                 hash = Sha256::new();
                 size = 0;
                 progress(0, asset.size);
@@ -144,8 +144,7 @@ impl ReleaseClient {
                 if count == 0 {
                     return Err(UpdateError::Network);
                 }
-                file.write_all(&buffer[..count])
-                    .map_err(|_| UpdateError::Storage)?;
+                file.write_all(&buffer[..count]).map_err(|_| UpdateError::Storage)?;
                 hash.update(&buffer[..count]);
                 size += count as u64;
                 progress(size, asset.size);
@@ -162,8 +161,7 @@ impl ReleaseClient {
 fn valid_range(value: Option<&str>, offset: u64, size: u64) -> bool {
     let Some((range, total)) = value
         .and_then(|s| s.strip_prefix("bytes "))
-        .and_then(|s| s.split_once('/'))
-    else {
+        .and_then(|s| s.split_once('/')) else {
         return false;
     };
     let Some((start, end)) = range.split_once('-') else {

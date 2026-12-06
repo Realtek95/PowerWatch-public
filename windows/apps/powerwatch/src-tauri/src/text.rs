@@ -18,11 +18,8 @@ pub fn tooltip(
         .as_ref()
         .map(|event| {
             format!(
-                " · {}",
-                event
-                    .at
-                    .with_timezone(&powerwatch_core::time::LOCAL_ZONE)
-                    .format("%H:%M")
+                " · {}", event.at.with_timezone(& powerwatch_core::time::LOCAL_ZONE)
+                .format("%H:%M")
             )
         })
         .unwrap_or_default();
@@ -37,8 +34,8 @@ pub fn tooltip(
         "Застарілі дані".into()
     };
     let value = format!(
-        "PowerWatch · {}\n{status}{event} · {age}",
-        label.chars().take(24).collect::<String>()
+        "PowerWatch · {}\n{status}{event} · {age}", label.chars().take(24).collect::<
+        String > ()
     );
     let mut length = 0;
     value

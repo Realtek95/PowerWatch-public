@@ -10,15 +10,17 @@ struct AppConfig {
     project_url: Option<String>,
 }
 fn config() -> Result<AppConfig, CommandError> {
-    serde_json::from_str(include_str!("../../../../assets/app-config.json")).map_err(|_| {
-        CommandError {
-            code: "internal_error",
-        }
-    })
+    serde_json::from_str(include_str!("../../../../assets/app-config.json"))
+        .map_err(|_| {
+            CommandError {
+                code: "internal_error",
+            }
+        })
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {
+    updates_managed_by_store: bool,
     name: &'static str,
     author: String,
     version: &'static str,
@@ -39,10 +41,12 @@ pub fn get_app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, Comman
         .map_err(|_| CommandError {
             code: "internal_error",
         })?;
-    let build = DateTime::from_timestamp(stamp, 0).ok_or(CommandError {
-        code: "internal_error",
-    })?;
+    let build = DateTime::from_timestamp(stamp, 0)
+        .ok_or(CommandError {
+            code: "internal_error",
+        })?;
     Ok(AppInfo {
+        updates_managed_by_store: crate::updates::managed_by_store(),
         name: "PowerWatch",
         author: config.author,
         version: env!("CARGO_PKG_VERSION"),
@@ -50,10 +54,8 @@ pub fn get_app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, Comman
         platform: "windows",
         project_url: config.project_url,
         updates_configured: crate::updates::config()?.configured(),
-        automatic_updates: repository
-            .store
-            .setting("automatic_updates")?
-            .unwrap_or(true),
+        automatic_updates: !crate::updates::managed_by_store()
+            && repository.store.setting("automatic_updates")?.unwrap_or(true),
         last_update_check: repository.store.setting("last_update_check")?,
         source_checks: repository.store.settings_with_prefix("source_check:")?,
     })
@@ -63,15 +65,17 @@ pub fn set_automatic_updates(
     enabled: bool,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), CommandError> {
+    if crate::updates::managed_by_store() {
+        return Err(CommandError {
+            code: "update_unavailable",
+        });
+    }
     if enabled && !crate::updates::config()?.configured() {
         return Err(CommandError {
             code: "update_unavailable",
         });
     }
-    state
-        .repo()?
-        .store
-        .set_setting("automatic_updates", &enabled)?;
+    state.repo()?.store.set_setting("automatic_updates", &enabled)?;
     Ok(())
 }
 fn fixed_url(id: &str, project: Option<&str>) -> Option<String> {
@@ -102,9 +106,10 @@ fn fixed_url(id: &str, project: Option<&str>) -> Option<String> {
 #[tauri::command]
 pub fn open_app_link(id: String, app: tauri::AppHandle) -> Result<(), CommandError> {
     let settings = config()?;
-    let url = fixed_url(&id, settings.project_url.as_deref()).ok_or(CommandError {
-        code: "link_unavailable",
-    })?;
+    let url = fixed_url(&id, settings.project_url.as_deref())
+        .ok_or(CommandError {
+            code: "link_unavailable",
+        })?;
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|_| CommandError {

@@ -33,7 +33,12 @@ impl PauseRepository for SqliteNetwork {
             .and_then(|mut s| s.claim_http(host, owner, now, expires))
             .map_err(|_| FetchError::Persistence)
     }
-    fn finish(&self, host: &str, owner: &str, next: DateTime<Utc>) -> Result<(), FetchError> {
+    fn finish(
+        &self,
+        host: &str,
+        owner: &str,
+        next: DateTime<Utc>,
+    ) -> Result<(), FetchError> {
         if Store::open(&self.0)
             .and_then(|mut s| s.finish_http(host, owner, next))
             .map_err(|_| FetchError::Persistence)?

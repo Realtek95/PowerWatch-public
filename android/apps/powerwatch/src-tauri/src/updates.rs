@@ -7,12 +7,16 @@ use powerwatch_updates::{ReleaseClient, ReleaseManifest, UpdateConfig, UpdateErr
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
+pub fn managed_by_store() -> bool {
+    false
+}
 pub fn config() -> Result<UpdateConfig, CommandError> {
-    serde_json::from_str(include_str!("../../../../assets/update-config.json")).map_err(|_| {
-        CommandError {
-            code: "update_invalid",
-        }
-    })
+    serde_json::from_str(include_str!("../../../../assets/update-config.json"))
+        .map_err(|_| {
+            CommandError {
+                code: "update_invalid",
+            }
+        })
 }
 impl From<UpdateError> for CommandError {
     fn from(error: UpdateError) -> Self {
@@ -115,9 +119,12 @@ fn snapshot(inner: &Inner) -> UpdateResult {
 }
 fn state_result(app: &tauri::AppHandle) -> Result<UpdateResult, CommandError> {
     let state = app.state::<UpdateState>();
-    let inner = state.0.lock().map_err(|_| CommandError {
-        code: "internal_error",
-    })?;
+    let inner = state
+        .0
+        .lock()
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?;
     Ok(snapshot(&inner))
 }
 fn report(app: &tauri::AppHandle, phase: &'static str, percent: u64) {
@@ -130,9 +137,12 @@ fn report(app: &tauri::AppHandle, phase: &'static str, percent: u64) {
 }
 fn begin(app: &tauri::AppHandle, phase: &'static str) -> Result<(), CommandError> {
     let state = app.state::<UpdateState>();
-    let mut inner = state.0.lock().map_err(|_| CommandError {
-        code: "internal_error",
-    })?;
+    let mut inner = state
+        .0
+        .lock()
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?;
     if inner.busy {
         return Err(CommandError {
             code: "update_busy",
@@ -155,20 +165,28 @@ fn finish(app: &tauri::AppHandle, error: Option<&'static str>) {
         let _ = app.emit("update-state", value);
     }
 }
-fn platform(app: &tauri::AppHandle, manifest: &ReleaseManifest) -> Result<String, CommandError> {
+fn platform(
+    app: &tauri::AppHandle,
+    manifest: &ReleaseManifest,
+) -> Result<String, CommandError> {
     let value = if cfg!(target_arch = "aarch64") {
         "android-aarch64"
     } else {
         "android-x86_64"
     };
-    let asset = manifest.platforms.get(value).ok_or(CommandError {
-        code: "update_unavailable",
-    })?;
+    let asset = manifest
+        .platforms
+        .get(value)
+        .ok_or(CommandError {
+            code: "update_unavailable",
+        })?;
     {
         let info = crate::android::update_info(app)?;
-        let code = info["versionCode"].as_u64().ok_or(CommandError {
-            code: "update_invalid",
-        })?;
+        let code = info["versionCode"]
+            .as_u64()
+            .ok_or(CommandError {
+                code: "update_invalid",
+            })?;
         if asset.version_code.is_none_or(|v| v <= code) {
             return Err(UpdateError::Invalid.into());
         }
@@ -176,7 +194,10 @@ fn platform(app: &tauri::AppHandle, manifest: &ReleaseManifest) -> Result<String
     let _ = (app, asset);
     Ok(value.into())
 }
-fn attach(app: &tauri::AppHandle, pending: Pending) -> Result<UpdateResult, CommandError> {
+fn attach(
+    app: &tauri::AppHandle,
+    pending: Pending,
+) -> Result<UpdateResult, CommandError> {
     let directory = app
         .path()
         .app_cache_dir()
@@ -185,22 +206,22 @@ fn attach(app: &tauri::AppHandle, pending: Pending) -> Result<UpdateResult, Comm
         })?
         .join("updates");
     let asset = &pending.manifest.platforms[&pending.platform];
-    let downloaded =
-        powerwatch_updates::cache::cached_installer(&directory, &pending.manifest.version, asset)
-            .map_err(|_| CommandError {
+    let downloaded = powerwatch_updates::cache::cached_installer(
+            &directory,
+            &pending.manifest.version,
+            asset,
+        )
+        .map_err(|_| CommandError {
             code: "storage_error",
         })?;
-    let extension = if pending.platform.starts_with("android") {
-        "apk"
-    } else {
-        "exe"
-    };
-    let partial = directory.join(format!(
-        "{}-{}.{}.part",
-        pending.manifest.version,
-        asset.sha256.to_ascii_lowercase(),
-        extension
-    ));
+    let extension = if pending.platform.starts_with("android") { "apk" } else { "exe" };
+    let partial = directory
+        .join(
+            format!(
+                "{}-{}.{}.part", pending.manifest.version, asset.sha256
+                .to_ascii_lowercase(), extension
+            ),
+        );
     let partial_size = partial
         .metadata()
         .ok()
@@ -215,20 +236,19 @@ fn attach(app: &tauri::AppHandle, pending: Pending) -> Result<UpdateResult, Comm
         "missing"
     };
     let state = app.state::<UpdateState>();
-    let mut inner = state.0.lock().map_err(|_| CommandError {
-        code: "internal_error",
-    })?;
+    let mut inner = state
+        .0
+        .lock()
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?;
     inner.percent = if package_state == "ready" {
         100
     } else {
         (partial_size.saturating_mul(100) / asset.size).min(99)
     };
     inner.status = "available";
-    inner.phase = if package_state == "ready" {
-        "ready"
-    } else {
-        "available"
-    };
+    inner.phase = if package_state == "ready" { "ready" } else { "available" };
     inner.package_state = package_state;
     inner.downloaded = downloaded;
     inner.pending = Some(pending);
@@ -255,15 +275,9 @@ fn restore(app: &tauri::AppHandle) -> Result<(), CommandError> {
         .store
         .setting::<String>("highest_update_version")?;
     let Some(manifest) = saved
-        .verify(
-            &configuration,
-            env!("CARGO_PKG_VERSION"),
-            highest.as_deref(),
-            now,
-        )
+        .verify(&configuration, env!("CARGO_PKG_VERSION"), highest.as_deref(), now)
         .ok()
-        .flatten()
-    else {
+        .flatten() else {
         return Ok(());
     };
     let platform = platform(app, &manifest)?;
@@ -278,17 +292,23 @@ fn restore(app: &tauri::AppHandle) -> Result<(), CommandError> {
     Ok(())
 }
 #[tauri::command]
-pub async fn get_update_status(app: tauri::AppHandle) -> Result<UpdateResult, CommandError> {
+pub async fn get_update_status(
+    app: tauri::AppHandle,
+) -> Result<UpdateResult, CommandError> {
     let needs_restore = {
         let state = app.state::<UpdateState>();
-        let inner = state.0.lock().map_err(|_| CommandError {
-            code: "internal_error",
-        })?;
+        let inner = state
+            .0
+            .lock()
+            .map_err(|_| CommandError {
+                code: "internal_error",
+            })?;
         !inner.busy && !inner.restored
     };
     if needs_restore {
         begin(&app, "verifying")?;
-        app.state::<UpdateState>()
+        app
+            .state::<UpdateState>()
             .0
             .lock()
             .map_err(|_| CommandError {
@@ -296,7 +316,8 @@ pub async fn get_update_status(app: tauri::AppHandle) -> Result<UpdateResult, Co
             })?
             .restored = true;
         let worker = app.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || restore(&worker)).await;
+        let result = tauri::async_runtime::spawn_blocking(move || restore(&worker))
+            .await;
         let result = result
             .map_err(|_| CommandError {
                 code: "internal_error",
@@ -320,15 +341,13 @@ pub async fn get_update_status(app: tauri::AppHandle) -> Result<UpdateResult, Co
     }
     {
         let state = app.state::<UpdateState>();
-        let mut inner = state.0.lock().map_err(|_| CommandError {
-            code: "internal_error",
-        })?;
-        if !inner.busy
-            && inner
-                .downloaded
-                .as_ref()
-                .is_some_and(|path| !path.is_file())
-        {
+        let mut inner = state
+            .0
+            .lock()
+            .map_err(|_| CommandError {
+                code: "internal_error",
+            })?;
+        if !inner.busy && inner.downloaded.as_ref().is_some_and(|path| !path.is_file()) {
             inner.downloaded = None;
             inner.package_state = "missing";
             inner.percent = 0;
@@ -348,16 +367,18 @@ pub async fn check_updates(
     }
     begin(&app, "checking")?;
     let worker = app.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || check(&worker, configuration, automatic))
-            .await;
+    let result = tauri::async_runtime::spawn_blocking(move || check(
+            &worker,
+            configuration,
+            automatic,
+        ))
+        .await;
     let result = result
         .map_err(|_| CommandError {
             code: "internal_error",
         })
         .and_then(|value| value);
-    let result = if automatic
-        && result.is_err()
+    let result = if automatic && result.is_err()
         && app
             .state::<UpdateState>()
             .0
@@ -365,8 +386,7 @@ pub async fn check_updates(
             .map_err(|_| CommandError {
                 code: "internal_error",
             })?
-            .package_state
-            == "ready"
+            .package_state == "ready"
     {
         report(&app, "ready", 100);
         state_result(&app)
@@ -388,8 +408,7 @@ pub async fn check_updates(
     } else {
         result
     };
-    if let Ok(value) = &result
-        && let Ok(mut inner) = app.state::<UpdateState>().0.lock()
+    if let Ok(value) = &result && let Ok(mut inner) = app.state::<UpdateState>().0.lock()
     {
         inner.status = value.status;
         inner.phase = value.phase;
@@ -412,9 +431,12 @@ fn check(
     let now = Utc::now();
     if !automatic {
         let state = app.state::<UpdateState>();
-        let inner = state.0.lock().map_err(|_| CommandError {
-            code: "internal_error",
-        })?;
+        let inner = state
+            .0
+            .lock()
+            .map_err(|_| CommandError {
+                code: "internal_error",
+            })?;
         if let Some(pending) = &inner.pending
             && now - pending.checked_at < TimeDelta::minutes(30)
         {
@@ -426,11 +448,7 @@ fn check(
     {
         let state = app.state::<AppState>();
         let repo = state.repo()?;
-        if automatic
-            && !repo
-                .store
-                .setting::<bool>("automatic_updates")?
-                .unwrap_or(true)
+        if automatic && !repo.store.setting::<bool>("automatic_updates")?.unwrap_or(true)
         {
             return Ok(UpdateResult::empty("skipped"));
         }
@@ -445,17 +463,14 @@ fn check(
         }
         if let Some(last) = repo.store.setting::<DateTime<Utc>>("last_update_check")?
             && now - last
-                < if automatic {
-                    TimeDelta::days(1)
-                } else {
-                    TimeDelta::seconds(60)
-                }
+                < if automatic { TimeDelta::days(1) } else { TimeDelta::seconds(60) }
         {
             return Ok(UpdateResult::empty("skipped"));
         }
         repo.store.set_setting("last_update_check", &now)?;
     }
-    let (manifest, envelope) = match ReleaseClient::new()?.check_with_envelope(&configuration, now)
+    let (manifest, envelope) = match ReleaseClient::new()?
+        .check_with_envelope(&configuration, now)
     {
         Err(UpdateError::RateLimited(until)) => {
             app.state::<AppState>()
@@ -474,23 +489,29 @@ fn check(
         {
             return Err(UpdateError::Invalid.into());
         }
-        repo.store
-            .set_setting("highest_update_version", &manifest.version)?;
+        repo.store.set_setting("highest_update_version", &manifest.version)?;
     }
-    if !powerwatch_updates::newer_version(&manifest.version, env!("CARGO_PKG_VERSION"))? {
+    if !powerwatch_updates::newer_version(
+        &manifest.version,
+        env!("CARGO_PKG_VERSION"),
+    )? {
         return Ok(UpdateResult::empty("current"));
     }
     let platform = platform(app, &manifest)?;
-    let envelope = String::from_utf8(envelope).map_err(|_| CommandError {
-        code: "update_invalid",
-    })?;
-    app.state::<AppState>().repo()?.store.set_setting(
-        "update_signed_manifest",
-        &SavedManifest {
-            envelope,
-            checked_at: now,
-        },
-    )?;
+    let envelope = String::from_utf8(envelope)
+        .map_err(|_| CommandError {
+            code: "update_invalid",
+        })?;
+    app.state::<AppState>()
+        .repo()?
+        .store
+        .set_setting(
+            "update_signed_manifest",
+            &SavedManifest {
+                envelope,
+                checked_at: now,
+            },
+        )?;
     attach(
         app,
         Pending {
@@ -501,7 +522,9 @@ fn check(
     )
 }
 #[tauri::command]
-pub async fn download_update(app: tauri::AppHandle) -> Result<UpdateResult, CommandError> {
+pub async fn download_update(
+    app: tauri::AppHandle,
+) -> Result<UpdateResult, CommandError> {
     begin(&app, "downloading")?;
     let pending = app
         .state::<UpdateState>()
@@ -512,15 +535,18 @@ pub async fn download_update(app: tauri::AppHandle) -> Result<UpdateResult, Comm
         })?
         .pending
         .clone();
-    let Some(pending) = pending.filter(|p| Utc::now() - p.checked_at < TimeDelta::minutes(30))
-    else {
+    let Some(pending) = pending
+        .filter(|p| Utc::now() - p.checked_at < TimeDelta::minutes(30)) else {
         finish(&app, Some("update_expired"));
         return Err(CommandError {
             code: "update_expired",
         });
     };
     let worker = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || download(&worker, &pending))
+    let result = tauri::async_runtime::spawn_blocking(move || download(
+            &worker,
+            &pending,
+        ))
         .await
         .map_err(|_| CommandError {
             code: "internal_error",
@@ -548,7 +574,9 @@ pub async fn download_update(app: tauri::AppHandle) -> Result<UpdateResult, Comm
     state_result(&app)
 }
 #[tauri::command]
-pub async fn install_update(app: tauri::AppHandle) -> Result<&'static str, CommandError> {
+pub async fn install_update(
+    app: tauri::AppHandle,
+) -> Result<&'static str, CommandError> {
     begin(&app, "installing")?;
     let pending = app
         .state::<UpdateState>()
@@ -559,7 +587,8 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<&'static str, Comma
         })?
         .pending
         .clone();
-    let Some(pending) = pending.filter(|p| Utc::now() - p.checked_at < TimeDelta::days(7)) else {
+    let Some(pending) = pending
+        .filter(|p| Utc::now() - p.checked_at < TimeDelta::days(7)) else {
         finish(&app, Some("update_expired"));
         return Err(CommandError {
             code: "update_expired",
@@ -567,35 +596,41 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<&'static str, Comma
     };
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let directory = worker
-            .path()
-            .app_cache_dir()
-            .map_err(|_| CommandError {
-                code: "storage_error",
-            })?
-            .join("updates");
-        let path = powerwatch_updates::cache::cached_installer(
-            &directory,
-            &pending.manifest.version,
-            &pending.manifest.platforms[&pending.platform],
-        )
+            let directory = worker
+                .path()
+                .app_cache_dir()
+                .map_err(|_| CommandError {
+                    code: "storage_error",
+                })?
+                .join("updates");
+            let path = powerwatch_updates::cache::cached_installer(
+                    &directory,
+                    &pending.manifest.version,
+                    &pending.manifest.platforms[&pending.platform],
+                )
+                .map_err(|_| CommandError {
+                    code: "storage_error",
+                })?
+                .ok_or(CommandError {
+                    code: "update_not_downloaded",
+                })?;
+            Ok((pending, path))
+        })
+        .await
         .map_err(|_| CommandError {
-            code: "storage_error",
-        })?
-        .ok_or(CommandError {
-            code: "update_not_downloaded",
-        })?;
-        Ok((pending, path))
-    })
-    .await
-    .map_err(|_| CommandError {
-        code: "internal_error",
-    })
-    .and_then(|r: Result<_, CommandError>| r);
-    let result = result.and_then(|(pending, path)| {
-        let asset = &pending.manifest.platforms[&pending.platform];
-        crate::android::install_update(&app, &path, asset.version_code.unwrap(), &asset.sha256)
-    });
+            code: "internal_error",
+        })
+        .and_then(|r: Result<_, CommandError>| r);
+    let result = result
+        .and_then(|(pending, path)| {
+            let asset = &pending.manifest.platforms[&pending.platform];
+            crate::android::install_update(
+                &app,
+                &path,
+                asset.version_code.unwrap(),
+                &asset.sha256,
+            )
+        });
     if let Ok(status) = &result {
         report(&app, status, 100);
     }
@@ -647,17 +682,22 @@ fn download(
             code: "storage_error",
         })?
         .join("updates");
-    std::fs::create_dir_all(&directory).map_err(|_| CommandError {
-        code: "storage_error",
-    })?;
+    std::fs::create_dir_all(&directory)
+        .map_err(|_| CommandError {
+            code: "storage_error",
+        })?;
     let asset = &pending.manifest.platforms[&pending.platform];
-    if let Some(path) =
-        powerwatch_updates::cache::cached_installer(&directory, &pending.manifest.version, asset)
-            .map_err(|_| CommandError {
-                code: "storage_error",
-            })?
+    if let Some(path) = powerwatch_updates::cache::cached_installer(
+            &directory,
+            &pending.manifest.version,
+            asset,
+        )
+        .map_err(|_| CommandError {
+            code: "storage_error",
+        })?
     {
-        app.state::<UpdateState>()
+        app
+            .state::<UpdateState>()
             .0
             .lock()
             .map_err(|_| CommandError {
@@ -666,26 +706,24 @@ fn download(
             .downloaded = Some(path.clone());
         return Ok((pending.clone(), path));
     }
-    let extension = if pending.platform.starts_with("android") {
-        "apk"
-    } else {
-        "exe"
-    };
-    let path = directory.join(format!(
-        "{}-{}.{}",
-        pending.manifest.version,
-        asset.sha256.to_ascii_lowercase(),
-        extension
-    ));
+    let extension = if pending.platform.starts_with("android") { "apk" } else { "exe" };
+    let path = directory
+        .join(
+            format!(
+                "{}-{}.{}", pending.manifest.version, asset.sha256.to_ascii_lowercase(),
+                extension
+            ),
+        );
     if let Ok(metadata) = std::fs::symlink_metadata(&path) {
         if !metadata.file_type().is_file() {
             return Err(CommandError {
                 code: "storage_error",
             });
         }
-        std::fs::remove_file(&path).map_err(|_| CommandError {
-            code: "storage_error",
-        })?;
+        std::fs::remove_file(&path)
+            .map_err(|_| CommandError {
+                code: "storage_error",
+            })?;
     }
     let partial = path.with_extension(format!("{extension}.part"));
     reserve_download(
@@ -702,9 +740,10 @@ fn download(
                 .failed_download,
     )?;
     if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) {
-        std::fs::remove_file(&path).map_err(|_| CommandError {
-            code: "storage_error",
-        })?;
+        std::fs::remove_file(&path)
+            .map_err(|_| CommandError {
+                code: "storage_error",
+            })?;
     }
     let _ = powerwatch_updates::cache::prune_installers(
         &directory,
@@ -713,45 +752,44 @@ fn download(
         std::time::SystemTime::now(),
     );
     let mut percent = 0;
-    let downloaded = ReleaseClient::new()?.download_with_status(
-        asset,
-        &config()?.repository,
-        &path,
-        |received, total| {
-            let current = (received * 100 / total).min(99);
-            if current != percent {
-                percent = current;
-                let phase = app
+    let downloaded = ReleaseClient::new()?
+        .download_with_status(
+            asset,
+            &config()?.repository,
+            &path,
+            |received, total| {
+                let current = (received * 100 / total).min(99);
+                if current != percent {
+                    percent = current;
+                    let phase = app
+                        .state::<UpdateState>()
+                        .0
+                        .lock()
+                        .map(|inner| inner.phase)
+                        .unwrap_or("downloading");
+                    report(app, phase, current);
+                }
+            },
+            |stage| {
+                let phase = match stage {
+                    powerwatch_updates::TransferStage::Downloading => "downloading",
+                    powerwatch_updates::TransferStage::Waiting => "waiting",
+                    powerwatch_updates::TransferStage::Verifying => "verifying",
+                };
+                let percent = app
                     .state::<UpdateState>()
                     .0
                     .lock()
-                    .map(|inner| inner.phase)
-                    .unwrap_or("downloading");
-                report(app, phase, current);
-            }
-        },
-        |stage| {
-            let phase = match stage {
-                powerwatch_updates::TransferStage::Downloading => "downloading",
-                powerwatch_updates::TransferStage::Waiting => "waiting",
-                powerwatch_updates::TransferStage::Verifying => "verifying",
-            };
-            let percent = app
-                .state::<UpdateState>()
-                .0
-                .lock()
-                .map(|inner| inner.percent)
-                .unwrap_or(0);
-            report(app, phase, percent);
-        },
-    );
+                    .map(|inner| inner.percent)
+                    .unwrap_or(0);
+                report(app, phase, percent);
+            },
+        );
     if let Err(UpdateError::RateLimited(until)) = &downloaded {
-        app.state::<AppState>()
-            .repo()?
-            .store
-            .set_setting("update_pause_until", until)?;
+        app.state::<AppState>().repo()?.store.set_setting("update_pause_until", until)?;
     }
-    app.state::<UpdateState>()
+    app
+        .state::<UpdateState>()
         .0
         .lock()
         .map_err(|_| CommandError {
@@ -759,7 +797,8 @@ fn download(
         })?
         .failed_download = downloaded.is_err();
     downloaded?;
-    app.state::<UpdateState>()
+    app
+        .state::<UpdateState>()
         .0
         .lock()
         .map_err(|_| CommandError {

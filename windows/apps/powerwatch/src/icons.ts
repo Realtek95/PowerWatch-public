@@ -2,6 +2,8 @@ import brand from "../../../assets/brand.json";
 
 const paths = {
   zap: `<path d="${brand.boltPath}"/>`,
+  zapOff: `<path d="${brand.boltPath}" fill="currentColor"/><path d="M3 21 21 3" stroke="var(--period-fill, var(--surface))" stroke-width="4.5"/><path d="M3 21 21 3" stroke-width="1.8"/>`,
+  switching: '<path d="M5 7h14l-4-4M19 17H5l4 4M20 7v4M4 17v-4"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
   refresh:
     '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/>',

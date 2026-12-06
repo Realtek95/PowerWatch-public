@@ -1,7 +1,7 @@
 //! Local official territory catalog. A territory ID is never a source binding.
+use std::sync::OnceLock;
 use powerwatch_core::{grid::Oblast, model::CatalogEntry};
 use serde::Deserialize;
-use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LocalSettlement {
@@ -67,7 +67,6 @@ pub fn unique_settlement_name(oblast_id: &str, settlement_id: &str) -> Option<St
         .settlements
         .iter()
         .filter(|item| item.oblast_id == oblast_id && item.name == name)
-        .count()
-        == 1)
+        .count() == 1)
         .then_some(name)
 }

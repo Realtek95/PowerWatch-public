@@ -40,8 +40,7 @@ pub fn project(store: &Store, now: DateTime<Utc>) -> Result<WidgetView, StorageE
         refreshing: store
             .setting::<String>("manual_refresh_address")?
             .filter(|id| !id.is_empty())
-            .as_ref()
-            == session.active_address_id.as_ref()
+            .as_ref() == session.active_address_id.as_ref()
             && session.active_address_id.is_some(),
         city: String::new(),
         street: String::new(),
@@ -68,8 +67,7 @@ pub fn project(store: &Store, now: DateTime<Utc>) -> Result<WidgetView, StorageE
     let Some(saved) = session
         .addresses
         .iter()
-        .find(|saved| Some(&saved.id) == session.active_address_id.as_ref())
-    else {
+        .find(|saved| Some(&saved.id) == session.active_address_id.as_ref()) else {
         return Ok(view);
     };
     view.address = saved.address.label.clone();
@@ -95,7 +93,11 @@ pub fn project(store: &Store, now: DateTime<Utc>) -> Result<WidgetView, StorageE
     let Some(snapshot) = store.cached(&address_key(saved))? else {
         return Ok(view);
     };
-    let freshness = Freshness::for_snapshot(&snapshot, now, session.check_interval_minutes);
+    let freshness = Freshness::for_snapshot(
+        &snapshot,
+        now,
+        session.check_interval_minutes,
+    );
     view.stale = freshness.status != FreshnessStatus::Current;
     view.age_seconds = Some(freshness.age_seconds);
     view.checked = text::checked(snapshot.received_at, view.stale);
@@ -104,7 +106,7 @@ pub fn project(store: &Store, now: DateTime<Utc>) -> Result<WidgetView, StorageE
         SourceStatus::ReportedAvailable => text::SOURCE_AVAILABLE,
         SourceStatus::Unknown => text::PHYSICAL_UNKNOWN,
     }
-    .into();
+        .into();
     if store
         .poll_states()?
         .iter()
@@ -112,9 +114,11 @@ pub fn project(store: &Store, now: DateTime<Utc>) -> Result<WidgetView, StorageE
     {
         view.source = text::CHECK_FAILED.into();
     }
-    if let Ok(dashboard) =
-        build_dashboard(snapshot, now.with_timezone(&LOCAL_ZONE).date_naive(), now)
-    {
+    if let Ok(dashboard) = build_dashboard(
+        snapshot,
+        now.with_timezone(&LOCAL_ZONE).date_naive(),
+        now,
+    ) {
         view.state = dashboard.current_state;
         view.bands = dashboard.bands.clone();
         view.forecast = text::forecast(
@@ -131,7 +135,7 @@ pub fn project(store: &Store, now: DateTime<Utc>) -> Result<WidgetView, StorageE
                 EventKind::OutageStart => text::NEXT_OUTAGE,
                 EventKind::OutageEnd => text::NEXT_END,
             }
-            .into();
+                .into();
             view.event_detail = text::event_detail(
                 event.at,
                 event.period_end,

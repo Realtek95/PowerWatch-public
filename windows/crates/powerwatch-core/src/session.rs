@@ -1,11 +1,10 @@
 //! Address selection and first-run state; persistence is added in the SQLite stage.
-use crate::{
-    grid::{AddressDetails, AddressInput, Oblast, OperatorSelection},
-    model::Address,
-    monitoring::MonitoringSettings,
-};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use crate::{
+    grid::{AddressDetails, AddressInput, Oblast, OperatorSelection},
+    model::Address, monitoring::MonitoringSettings,
+};
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedAddress {
@@ -165,14 +164,21 @@ impl AddressBook {
         editing_id: Option<&str>,
         selection: Option<OperatorSelection>,
     ) -> Result<SessionState, SessionError> {
-        let mut details =
-            AddressDetails::unresolved(input).map_err(|_| SessionError::InvalidSelection)?;
-        if selection.as_ref().is_some_and(|value| {
-            value.operator.id.is_empty()
-                || value.queue.as_ref().is_some_and(|queue| {
-                    queue.operator_id != value.operator.id || queue.code.is_empty()
-                })
-        }) {
+        let mut details = AddressDetails::unresolved(input)
+            .map_err(|_| SessionError::InvalidSelection)?;
+        if selection
+            .as_ref()
+            .is_some_and(|value| {
+                value.operator.id.is_empty()
+                    || value
+                        .queue
+                        .as_ref()
+                        .is_some_and(|queue| {
+                            queue.operator_id != value.operator.id
+                                || queue.code.is_empty()
+                        })
+            })
+        {
             return Err(SessionError::InvalidSelection);
         }
         details.selection = selection;
@@ -180,15 +186,24 @@ impl AddressBook {
             details.oblast = Some(oblast);
             details.settlement_katottg = settlement_id;
         }
-        if self.state.addresses.iter().any(|entry| {
-            Some(entry.id.as_str()) != editing_id
-                && entry.address.details.as_ref().is_some_and(|value| {
-                    value.normalized == details.normalized
-                        && value.settlement_katottg == details.settlement_katottg
-                        && value.selection.as_ref().map(|s| &s.operator.id)
-                            == details.selection.as_ref().map(|s| &s.operator.id)
-                })
-        }) {
+        if self
+            .state
+            .addresses
+            .iter()
+            .any(|entry| {
+                Some(entry.id.as_str()) != editing_id
+                    && entry
+                        .address
+                        .details
+                        .as_ref()
+                        .is_some_and(|value| {
+                            value.normalized == details.normalized
+                                && value.settlement_katottg == details.settlement_katottg
+                                && value.selection.as_ref().map(|s| &s.operator.id)
+                                    == details.selection.as_ref().map(|s| &s.operator.id)
+                        })
+            })
+        {
             return Err(SessionError::DuplicateAddress);
         }
         let previous = editing_id.map(|id| self.get(id)).transpose()?;
@@ -200,18 +215,11 @@ impl AddressBook {
                     && value.selection == details.selection
             });
         let source_id = if unchanged {
-            previous
-                .expect("unchanged address exists")
-                .address
-                .id
-                .clone()
+            previous.expect("unchanged address exists").address.id.clone()
         } else {
             format!("manual-{}", self.next_id)
         };
-        let next_id = self
-            .next_id
-            .checked_add(1)
-            .ok_or(SessionError::InvalidSelection)?;
+        let next_id = self.next_id.checked_add(1).ok_or(SessionError::InvalidSelection)?;
         let source = Address {
             id: source_id,
             provider_id: "manual".into(),
@@ -278,11 +286,16 @@ impl AddressBook {
         if let Some(id) = editing_id {
             self.get(id)?;
         }
-        if self.state.addresses.iter().any(|entry| {
-            Some(entry.id.as_str()) != editing_id
-                && entry.address.provider_id == source.provider_id
-                && entry.address.id == source.id
-        }) {
+        if self
+            .state
+            .addresses
+            .iter()
+            .any(|entry| {
+                Some(entry.id.as_str()) != editing_id
+                    && entry.address.provider_id == source.provider_id
+                    && entry.address.id == source.id
+            })
+        {
             return Err(SessionError::DuplicateAddress);
         }
         source.label = label.into();
@@ -313,7 +326,8 @@ impl AddressBook {
                 .find(|entry| entry.id == id)
                 .is_none_or(|entry| entry.notifications_enabled),
         };
-        if let Some(entry) = self.state.addresses.iter_mut().find(|entry| entry.id == id) {
+        if let Some(entry) = self.state.addresses.iter_mut().find(|entry| entry.id == id)
+        {
             *entry = saved;
         } else {
             self.state.addresses.push(saved);
@@ -332,15 +346,21 @@ impl AddressBook {
         self.get(id)?;
         self.state.addresses.retain(|entry| entry.id != id);
         if self.state.active_address_id.as_deref() == Some(id) {
-            self.state.active_address_id =
-                self.state.addresses.first().map(|entry| entry.id.clone());
+            self.state.active_address_id = self
+                .state
+                .addresses
+                .first()
+                .map(|entry| entry.id.clone());
         }
         if self.state.addresses.is_empty() {
             self.state.onboarding_complete = false;
         }
         Ok(self.state())
     }
-    pub fn complete_onboarding(&mut self, interval: u16) -> Result<SessionState, SessionError> {
+    pub fn complete_onboarding(
+        &mut self,
+        interval: u16,
+    ) -> Result<SessionState, SessionError> {
         if self.state.addresses.is_empty() || ![15, 30, 60].contains(&interval) {
             return Err(SessionError::InvalidPreferences);
         }

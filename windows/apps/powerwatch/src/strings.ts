@@ -162,8 +162,8 @@ export const uk = {
   monitorAddress: "Моніторинг цієї адреси",
   notifyAddress: "Сповіщення цієї адреси",
   notificationKinds: {
-    forecastStart: "Початок періоду за графіком",
-    forecastEnd: "Завершення періоду за графіком",
+    forecastStart: "Відключення за графіком",
+    forecastEnd: "Відновлення за графіком",
     scheduleChanges: "Зміни графіка й черги",
     restorationChanges: "Зміна часу відновлення",
   },
@@ -214,6 +214,7 @@ export const uk = {
   updateContinue: "Продовжити встановлення",
   updateInstallerOpened: "Підтвердьте встановлення у вікні Android.",
   automaticUpdates: "Автоматично перевіряти оновлення",
+  storeUpdates: "Оновлення застосунку надходять через Microsoft Store.",
   lastUpdateCheck: "Остання перевірка оновлень",
   updatesUnpublished: "Оновлення стануть доступними після публікації.",
   projectPage: "Сторінка проєкту",
@@ -357,6 +358,7 @@ export const uk = {
   uncertainEvent: "Наступну подію ще не визначено",
   forecastNote: "За графіком оператора",
   emergencyTitle: "Діють аварійні відключення",
+  emergencyRepairsTitle: "Тривають аварійні ремонтні роботи",
   emergencyPlan: "Графік є, але може не діяти.",
   emergencyNoPlan: "Графік недоступний.",
   suspendedPlan:

@@ -1,8 +1,8 @@
 //! Automatic polling policy only. A platform runner (stage 4) must execute one
 //! request at a time and pass its actual completion time before starting another.
-use crate::{CoreError, time::LOCAL_ZONE};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use serde::{Deserialize, Serialize};
+use crate::{CoreError, time::LOCAL_ZONE};
 pub const ADDRESS_PAUSE_SECONDS: i64 = 5;
 /// Local wall-clock minutes, start inclusive and end exclusive. Wrapping ranges
 /// such as 23:00–07:00 are valid; equal bounds require explicit all-day mode.
@@ -32,11 +32,12 @@ impl Default for MonitoringSettings {
 }
 impl MonitoringSettings {
     pub fn is_valid(&self) -> bool {
-        self.work_window.as_ref().is_none_or(|window| {
-            window.start_minute < 1440
-                && window.end_minute < 1440
-                && window.start_minute != window.end_minute
-        })
+        self.work_window
+            .as_ref()
+            .is_none_or(|window| {
+                window.start_minute < 1440 && window.end_minute < 1440
+                    && window.start_minute != window.end_minute
+            })
     }
     fn is_open(&self, at: DateTime<Utc>) -> bool {
         let Some(window) = &self.work_window else {
@@ -63,11 +64,13 @@ impl MonitoringSettings {
             return Err(CoreError::InvalidMonitoring);
         }
         let mut candidate = match previous_finished_at {
-            Some(previous) => now.max(
-                previous
-                    .checked_add_signed(TimeDelta::seconds(ADDRESS_PAUSE_SECONDS))
-                    .ok_or(CoreError::InvalidTime)?,
-            ),
+            Some(previous) => {
+                now.max(
+                    previous
+                        .checked_add_signed(TimeDelta::seconds(ADDRESS_PAUSE_SECONDS))
+                        .ok_or(CoreError::InvalidTime)?,
+                )
+            }
             None => now,
         };
         if self.is_open(candidate) {

@@ -75,9 +75,7 @@ object WidgetCanvas {
             val compact = kind == "small"
             if(kind=="chart") {
                 box(0f,0f,width,height,background,22f)
-                text(if(refreshing)context.getString(R.string.widget_refreshing) else value?.optString("checked")?:"",9f,20f,7f,muted,max=width-84f)
-                refresh(width-56f,19f);box(width-36f,5f,27f,28f,surface,9f);gear(width-22f,19f)
-                chart(6f,width-12f,34f)
+                chart(6f,width-12f,6f,true)
                 return
             }
             box(0f, 0f, width, height, background, 22f)
@@ -159,7 +157,7 @@ object WidgetCanvas {
                 max = left - if (operator.isEmpty()) 26f else 62f)
             if (operator.isNotEmpty()) {
                 box(left - 42f, 91f, 34f, 17f, line, 8f)
-                text(if (operator.contains("ДТЕК")) "ДТЕК" else operator, left - 39f, 103f, 8f, muted, max = 28f)
+                centeredText(if (operator.contains("ДТЕК")) "ДТЕК" else operator, left-42f,91f,34f,17f,8f,muted)
             }
             box(10f, 117f, left - 10f, height - 127f, tint)
             bolt(17f, 125f, 26f, round = true)
@@ -171,67 +169,26 @@ object WidgetCanvas {
             chart(chartX, chartW)
         }
 
-        private fun chart(chartX: Float, chartW: Float, panelTop:Float=45f) {
+        private fun chart(chartX: Float, chartW: Float, panelTop:Float=45f, compact:Boolean=false) {
             val vertical=((height-panelTop-40f)/100f).coerceIn(.5f,1f)
             fun y(offset:Float)=panelTop+offset*vertical
             box(chartX, panelTop, chartW, height - panelTop - 10f, surface)
-            calendar(chartX + 13f, y(13f), 6f)
-            text(context.getString(R.string.widget_schedule), chartX + 24f, y(16f), 10f, bold = true, max = chartW - 33f)
-            text(value?.optString("dayLabel") ?: "", chartX + 9f, y(31f), 8f, green, true, chartW - 18f)
-            val bands = value?.optJSONArray("bands")
-            val columnW = (chartW - 18f) / 2f
-            for (column in 0..1) {
-                val x = chartX + 8f + column * columnW
-                val barX = x + 25f
-                val barW = columnW - 30f
-                box(x + 1f, y(38f), columnW - 5f, 13f*vertical, line, 4f)
-                text(if (column == 0) "00:00 – 12:00" else "12:00 – 24:00", x + 4f, y(47f), 7f, muted, max = columnW - 10f)
-                val top = y(59f)
-                val bandHeight = (height - top - 20f).coerceAtLeast(14f)
-                box(barX, top, barW, bandHeight, color("#cbd1d9", "#5e6a73"), 4f)
-                val band = bands?.optJSONObject(column)
-                val segments = band?.optJSONArray("segments")
-                if (segments != null) for (i in 0 until segments.length()) {
-                    val segment = segments.getJSONObject(i)
-                    val fill = when (segment.optString("state")) {
-                        "available" -> color("#a8efa0", "#469745")
-                        "outage" -> color("#aeb8c4", "#707e8b")
-                        "switching" -> color("#dfd59d", "#a3985c")
-                        else -> color("#e1e5e9", "#48555c")
-                    }
-                    box(barX, top + bandHeight * segment.optDouble("top").toFloat(), barW,
-                        (bandHeight * segment.optDouble("height").toFloat() - 1.5f).coerceAtLeast(.5f), fill, 3f)
-                }
-                val ticks = band?.optJSONArray("ticks")
-                if (ticks != null) for (i in 0 until ticks.length()) {
-                    val tick = ticks.getJSONObject(i)
-                    val position = tick.optDouble("position").toFloat()
-                    val y = top + bandHeight * position
-                    if (position > 0f && position < 1f) {
-                        paint.color = surface
-                        paint.strokeWidth = 1.5f
-                        canvas.drawLine(barX, y, barX + barW, y, paint)
-                    }
-                    if(bandHeight<60f&&i%2==1&&i!=ticks.length()-1)continue
-                    val parts = tick.optString("label").split(" ")
-                    text(parts[0], x, y + if (parts.size > 1) -1f else 3f, 7f, muted, max = 24f)
-                    if (parts.size > 1) text(parts[1], x, y + 6f, 5f, muted, max = 24f)
-                }
-                if (!stale && band?.isNull("nowPosition") == false) {
-                    val y = top + bandHeight * band.optDouble("nowPosition").toFloat()
-                    val cursor = color("#27883d", "#b3e7c1")
-                    val end = barX + barW - 3f
-                    paint.color = cursor
-                    paint.strokeWidth = 1.2f
-                    canvas.drawLine(barX, y, end, y, paint)
-                    paint.color = surface
-                    canvas.drawCircle(end, y, 3f, paint)
-                    paint.color = cursor
-                    paint.style = Paint.Style.STROKE
-                    canvas.drawCircle(end, y, 3f, paint)
-                    paint.style = Paint.Style.FILL
-                }
+            if(!compact) {
+                calendar(chartX + 13f, y(13f), 6f)
+                text(context.getString(R.string.widget_schedule), chartX + 24f, y(16f), 10f, bold = true, max = chartW - 33f)
             }
+            text(value?.optString("dayLabel") ?: "", chartX + 9f, y(if(compact)12f else 31f), 8f, green, true, chartW - 18f)
+            val timelineTop = y(if(compact)17f else 36f)
+            WidgetTimeline.draw(context, canvas, value?.optJSONArray("bands"),
+                chartX + 8f, timelineTop, chartW - 16f, height - timelineTop - 10f,
+                dark, fontScale, stale, value?.optString("displayTime") ?: "", compact)
+        }
+
+        private fun centeredText(value:String,x:Float,y:Float,w:Float,h:Float,size:Float,color:Int) {
+            val font=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { this.color=color;textSize=size*fontScale;textAlign=Paint.Align.CENTER }
+            val label=TextUtils.ellipsize(value,font,w-6f,TextUtils.TruncateAt.END).toString()
+            val metrics=font.fontMetrics
+            canvas.drawText(label,x+w/2f,y+h/2f-(metrics.ascent+metrics.descent)/2f,font)
         }
 
         private fun paragraph(value:String,x:Float,top:Float,w:Float,h:Float,size:Float) {

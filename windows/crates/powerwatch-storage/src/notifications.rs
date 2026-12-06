@@ -1,7 +1,9 @@
 //! Durable outbox: claim before OS submission, never equate submission with delivery.
 use crate::{Result, Store, address_key, decode, encode, instant};
 use chrono::{DateTime, TimeDelta, Utc};
-use powerwatch_notifications::{NotificationKind, NotificationPreferences, PlannedNotification};
+use powerwatch_notifications::{
+    NotificationKind, NotificationPreferences, PlannedNotification,
+};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 #[derive(Clone, Serialize)]
@@ -38,15 +40,15 @@ impl Store {
         if let Some(json) = json {
             return Ok(Some(decode(&json)?));
         }
-        Ok(self
-            .cached(key)?
-            .as_ref()
-            .map(powerwatch_notifications::ForecastReference::from_snapshot))
+        Ok(
+            self
+                .cached(key)?
+                .as_ref()
+                .map(powerwatch_notifications::ForecastReference::from_snapshot),
+        )
     }
     pub fn notification_preferences(&self) -> Result<NotificationPreferences> {
-        Ok(self
-            .setting("notification_preferences")?
-            .unwrap_or_default())
+        Ok(self.setting("notification_preferences")?.unwrap_or_default())
     }
     pub fn notification_log(&self) -> Result<Vec<NotificationRecord>> {
         let rows: Vec<(i64, String, String, String)> = self
@@ -92,8 +94,7 @@ impl Store {
     pub fn clear_notification_journal(&self, id: Option<i64>) -> Result<()> {
         match id {
             Some(id) => {
-                self.conn
-                    .execute("DELETE FROM notification_journal WHERE id=?1", [id])?;
+                self.conn.execute("DELETE FROM notification_journal WHERE id=?1", [id])?;
             }
             None => {
                 self.conn.execute("DELETE FROM notification_journal", [])?;
@@ -113,21 +114,20 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        if let Some(value) = previous
-            && decode::<DateTime<Utc>>(&value)? > wall
-        {
+        if let Some(value) = previous && decode::<DateTime<Utc>>(&value)? > wall {
             return Ok(None);
         }
         tx.execute(
             "INSERT INTO settings(key,value) VALUES('poll_lease',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             [encode(&(wall + TimeDelta::minutes(10)))?],
         )?;
-        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
+            0,
+        );
         let owner = format!(
-            "{}:{}:{}",
-            std::process::id(),
-            wall.timestamp_nanos_opt().unwrap_or_default(),
-            SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            "{}:{}:{}", std::process::id(), wall.timestamp_nanos_opt()
+            .unwrap_or_default(), SEQUENCE.fetch_add(1,
+            std::sync::atomic::Ordering::Relaxed)
         );
         tx.execute(
             "INSERT INTO settings(key,value) VALUES('poll_owner',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -157,13 +157,7 @@ impl Store {
         Ok(())
     }
     pub fn request_manual_refresh(&self, id: &str) -> Result<()> {
-        if !self
-            .load_book()?
-            .state()
-            .addresses
-            .iter()
-            .any(|a| a.id == id)
-        {
+        if !self.load_book()?.state().addresses.iter().any(|a| a.id == id) {
             return Err(crate::StorageError::AddressMissing);
         }
         self.set_setting("manual_refresh_address", &id)
@@ -212,9 +206,7 @@ impl Store {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        if let Some((id, previous)) = old
-            && previous != state
-        {
+        if let Some((id, previous)) = old && previous != state {
             tx.execute(
                 "UPDATE notifications SET state=?1,updated_at=?2 WHERE key=?3",
                 params![state, now.to_rfc3339(), key],
@@ -227,16 +219,23 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    pub fn cancel_invalid_notification_plans(&mut self, now: DateTime<Utc>) -> Result<()> {
+    pub fn cancel_invalid_notification_plans(
+        &mut self,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
         let book = self.load_book()?.state();
         let prefs = self.notification_preferences()?;
         for record in self.pending_notifications()? {
             if record.plan.kind == NotificationKind::Test {
                 continue;
             }
-            let address = book.addresses.iter().find(|saved| {
-                address_key(saved) == record.plan.address_key && saved.notifications_enabled
-            });
+            let address = book
+                .addresses
+                .iter()
+                .find(|saved| {
+                    address_key(saved) == record.plan.address_key
+                        && saved.notifications_enabled
+                });
             if !prefs.allows_plan(&record.plan) || address.is_none() {
                 self.set_notification_state(&record.plan.key, "cancelled", now)?;
             } else {
@@ -261,8 +260,7 @@ impl Store {
         let Some(mut record) = self
             .pending_notifications()?
             .into_iter()
-            .find(|record| record.plan.key == key)
-        else {
+            .find(|record| record.plan.key == key) else {
             return Ok(None);
         };
         if record.plan.at > now {
@@ -284,9 +282,13 @@ impl Store {
             None
         };
         if record.plan.kind != NotificationKind::Test {
-            let saved = book.addresses.iter().find(|saved| {
-                address_key(saved) == record.plan.address_key && saved.notifications_enabled
-            });
+            let saved = book
+                .addresses
+                .iter()
+                .find(|saved| {
+                    address_key(saved) == record.plan.address_key
+                        && saved.notifications_enabled
+                });
             if !prefs.allows_plan(&record.plan) || saved.is_none() {
                 rejection = Some("cancelled");
             } else if prefs.is_quiet(now) {
@@ -301,14 +303,15 @@ impl Store {
                     rejection = Some("cancelled");
                 }
                 if matches!(
-                    record.plan.kind,
-                    NotificationKind::SourceOutage
-                        | NotificationKind::SourceRestored
-                        | NotificationKind::SourceCleared
-                ) && snapshot
-                    .address_check
-                    .as_ref()
-                    .is_some_and(|check| !check.evidence.usable_at(now, TimeDelta::minutes(45)))
+                    record.plan.kind, NotificationKind::SourceOutage |
+                    NotificationKind::SourceRestored | NotificationKind::SourceCleared
+                )
+                    && snapshot
+                        .address_check
+                        .as_ref()
+                        .is_some_and(|check| {
+                            !check.evidence.usable_at(now, TimeDelta::minutes(45))
+                        })
                 {
                     rejection = Some("stale");
                 }
@@ -320,10 +323,7 @@ impl Store {
                 {
                     rejection = Some("cancelled");
                 }
-                if !record
-                    .plan
-                    .fresh_for(snapshot, now, book.check_interval_minutes)
-                {
+                if !record.plan.fresh_for(snapshot, now, book.check_interval_minutes) {
                     rejection = Some("stale");
                 }
                 if !record.plan.matches_snapshot(snapshot, now) {
@@ -378,10 +378,11 @@ impl Store {
         if changed == 0 {
             return Ok(None);
         }
-        self.conn.execute(
-            "INSERT INTO events(notification_id,state,at) VALUES(?1,'submitted_unknown',?2)",
-            params![record.id, now.to_rfc3339()],
-        )?;
+        self.conn
+            .execute(
+                "INSERT INTO events(notification_id,state,at) VALUES(?1,'submitted_unknown',?2)",
+                params![record.id, now.to_rfc3339()],
+            )?;
         Ok(Some(record))
     }
     pub fn poll_states(&self) -> Result<Vec<PollState>> {
@@ -411,18 +412,16 @@ impl Store {
             )?
             .collect::<std::result::Result<_, _>>()?;
         rows.into_iter()
-            .map(
-                |(address_key, due, failures, attempt, success, error_code)| {
-                    Ok(PollState {
-                        address_key,
-                        due_at: instant(&due)?,
-                        failures,
-                        last_attempt: attempt.map(|value| instant(&value)).transpose()?,
-                        last_success: success.map(|value| instant(&value)).transpose()?,
-                        error_code,
-                    })
-                },
-            )
+            .map(|(address_key, due, failures, attempt, success, error_code)| {
+                Ok(PollState {
+                    address_key,
+                    due_at: instant(&due)?,
+                    failures,
+                    last_attempt: attempt.map(|value| instant(&value)).transpose()?,
+                    last_success: success.map(|value| instant(&value)).transpose()?,
+                    error_code,
+                })
+            })
             .collect()
     }
     pub fn complete_poll(
@@ -490,22 +489,19 @@ pub(crate) fn replace_in_transaction(
     for (id, json) in rows {
         let old: PlannedNotification = decode(&json)?;
         let boundary = matches!(
-            old.kind,
-            NotificationKind::Warning
-                | NotificationKind::ForecastStart
-                | NotificationKind::ForecastEnd
+            old.kind, NotificationKind::Warning | NotificationKind::ForecastStart |
+            NotificationKind::ForecastEnd
         );
         let superseded = !boundary
-            && plans
-                .iter()
-                .any(|plan| plan.kind == old.kind && plan.key != old.key);
-        let due_valid = old.at <= now
-            && now <= old.effective_expiry(snapshot.as_ref())
+            && plans.iter().any(|plan| plan.kind == old.kind && plan.key != old.key);
+        let due_valid = old.at <= now && now <= old.effective_expiry(snapshot.as_ref())
             && prefs.allows_plan(&old)
             && snapshot
                 .as_ref()
                 .is_some_and(|snapshot| old.matches_snapshot(snapshot, now));
-        if (boundary && !plans.iter().any(|plan| plan.key == old.key) && !due_valid) || superseded {
+        if (boundary && !plans.iter().any(|plan| plan.key == old.key) && !due_valid)
+            || superseded
+        {
             tx.execute(
                 "UPDATE notifications SET state='cancelled',updated_at=?1 WHERE id=?2",
                 params![now.to_rfc3339(), id],

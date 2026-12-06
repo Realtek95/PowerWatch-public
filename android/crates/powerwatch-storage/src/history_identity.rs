@@ -8,7 +8,8 @@ fn same_place(left: &Address, right: &Address) -> bool {
         (Some(left), Some(right)) => {
             if left.normalized != right.normalized
                 || left.settlement_katottg != right.settlement_katottg
-                || left.oblast.as_ref().map(|o| &o.id) != right.oblast.as_ref().map(|o| &o.id)
+                || left.oblast.as_ref().map(|o| &o.id)
+                    != right.oblast.as_ref().map(|o| &o.id)
             {
                 return false;
             }
@@ -32,12 +33,10 @@ fn same_place(left: &Address, right: &Address) -> bool {
             true
         }
         (None, None) => {
-            left.provider_id == right.provider_id
-                && !left.settlement_id.is_empty()
+            left.provider_id == right.provider_id && !left.settlement_id.is_empty()
                 && !left.street_id.is_empty()
                 && left.settlement_id == right.settlement_id
-                && left.street_id == right.street_id
-                && left.house == right.house
+                && left.street_id == right.street_id && left.house == right.house
         }
         _ => false,
     }
@@ -57,12 +56,16 @@ impl Store {
         };
         let address: Address = decode(&json)?;
         let mut result = vec![key.to_owned()];
-        let mut statement = self.conn.prepare(
-            "SELECT key,address_json FROM addresses WHERE local_id=?1 AND key!=?2 ORDER BY key",
-        )?;
-        let rows = statement.query_map([&id, key], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT key,address_json FROM addresses WHERE local_id=?1 AND key!=?2 ORDER BY key",
+            )?;
+        let rows = statement
+            .query_map(
+                [&id, key],
+                |row| { Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)) },
+            )?;
         for row in rows {
             let (other, json) = row?;
             if same_place(&address, &decode(&json)?) {

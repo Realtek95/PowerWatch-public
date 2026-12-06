@@ -27,18 +27,19 @@ pub(crate) fn published_candidate(
     };
     Ok(DailyCandidate {
         day: day.clone(),
-        provenance: proofs.map(|parts| {
-            parts
-                .iter()
-                .filter(|part| part.start < end && part.end > start)
-                .map(|part| {
-                    let mut value = part.clone();
-                    value.start = value.start.max(start);
-                    value.end = value.end.min(end);
-                    value
-                })
-                .collect()
-        }),
+        provenance: proofs
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter(|part| part.start < end && part.end > start)
+                    .map(|part| {
+                        let mut value = part.clone();
+                        value.start = value.start.max(start);
+                        value.end = value.end.min(end);
+                        value
+                    })
+                    .collect()
+            }),
     })
 }
 /// Repair only an exact old masked observation, using a plan that was already
@@ -57,9 +58,11 @@ fn recover_emergency_candidate(
         .prepare(
             "SELECT snapshot_json FROM snapshots WHERE address_key=?1 AND received_at=?2 ORDER BY id DESC LIMIT 16",
         )?;
-    let rows = statement.query_map(params![key, received.to_rfc3339()], |row| {
-        row.get::<_, String>(0)
-    })?;
+    let rows = statement
+        .query_map(
+            params![key, received.to_rfc3339()],
+            |row| { row.get::<_, String>(0) },
+        )?;
     for row in rows {
         let snapshot: ScheduleSnapshot = decode(&row?)?;
         if snapshot.received_at != received
@@ -67,9 +70,13 @@ fn recover_emergency_candidate(
                 .plan_suspensions
                 .iter()
                 .any(|notice| notice.date == candidate.day.date)
-            || !snapshot.days.iter().any(|day| {
-                day.date == candidate.day.date && day.intervals == candidate.day.intervals
-            })
+            || !snapshot
+                .days
+                .iter()
+                .any(|day| {
+                    day.date == candidate.day.date
+                        && day.intervals == candidate.day.intervals
+                })
         {
             continue;
         }
@@ -77,10 +84,7 @@ fn recover_emergency_candidate(
             .queue_days
             .as_ref()
             .and_then(|days| days.iter().find(|day| day.date == candidate.day.date))
-            && day
-                .intervals
-                .iter()
-                .any(|part| part.state != ScheduleState::Unknown)
+            && day.intervals.iter().any(|part| part.state != ScheduleState::Unknown)
         {
             return Ok(Some(published_candidate(&snapshot, day)?));
         }
@@ -119,10 +123,7 @@ fn freeze_day(
             .intervals
             .iter()
             .filter(|part| {
-                matches!(
-                    part.state,
-                    ScheduleState::Unknown | ScheduleState::Switching
-                )
+                matches!(part.state, ScheduleState::Unknown | ScheduleState::Switching)
             })
             .map(|part| (part.end - part.start).num_seconds())
             .sum();
@@ -199,15 +200,21 @@ impl Store {
                 if let Some(json) = existing {
                     let archive: ArchivedDay = decode(&json)?;
                     if archive.quality == ArchiveQuality::Partial
-                        && let (Some(day), Some(received)) = (&archive.day, archive.received_at)
+                        && let (Some(day), Some(received)) = (
+                            &archive.day,
+                            archive.received_at,
+                        )
                     {
                         let candidate = DailyCandidate {
                             day: day.clone(),
                             provenance: archive.provenance.clone(),
                         };
-                        if let Some(recovered) =
-                            recover_emergency_candidate(&tx, &key, &candidate, received)?
-                        {
+                        if let Some(recovered) = recover_emergency_candidate(
+                            &tx,
+                            &key,
+                            &candidate,
+                            received,
+                        )? {
                             let repaired = freeze_day(
                                 date,
                                 Some((received, archive.published_at, recovered)),
@@ -232,9 +239,13 @@ impl Store {
                     .map(|(received, published, json)| -> Result<_> {
                         let received = instant(&received)?;
                         let candidate: DailyCandidate = decode(&json)?;
-                        let candidate =
-                            recover_emergency_candidate(&tx, &key, &candidate, received)?
-                                .unwrap_or(candidate);
+                        let candidate = recover_emergency_candidate(
+                                &tx,
+                                &key,
+                                &candidate,
+                                received,
+                            )?
+                            .unwrap_or(candidate);
                         Ok((
                             received,
                             published.map(|value| instant(&value)).transpose()?,
@@ -317,22 +328,19 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?
                 .collect::<std::result::Result<_, _>>()?;
-            let mut merged: std::collections::BTreeMap<NaiveDate, (bool, ArchivedDay)> =
-                std::collections::BTreeMap::new();
+            let mut merged: std::collections::BTreeMap<NaiveDate, (bool, ArchivedDay)> = std::collections::BTreeMap::new();
             for (key, json) in rows {
                 let archive: ArchivedDay = decode(&json)?;
                 let current = key == selected.key;
                 let rank = |current: bool, day: &ArchivedDay| {
-                    (
-                        day.received_at,
-                        day.published_at,
-                        day.day.is_some(),
-                        current,
-                    )
+                    (day.received_at, day.published_at, day.day.is_some(), current)
                 };
-                if merged.get(&archive.date).is_none_or(|(old_current, old)| {
-                    rank(current, &archive) > rank(*old_current, old)
-                }) {
+                if merged
+                    .get(&archive.date)
+                    .is_none_or(|(old_current, old)| {
+                        rank(current, &archive) > rank(*old_current, old)
+                    })
+                {
                     merged.insert(archive.date, (current, archive));
                 }
             }
@@ -340,9 +348,7 @@ impl Store {
             let chosen = date
                 .and_then(|date| days.iter().find(|day| day.date == date))
                 .or_else(|| days.first());
-            if let Some(archive) = chosen
-                && let Some(day) = &archive.day
-            {
+            if let Some(archive) = chosen && let Some(day) = &archive.day {
                 let snapshot = ScheduleSnapshot {
                     plan_suspensions: Vec::new(),
                     forecast_error: None,
@@ -382,15 +388,20 @@ impl Store {
                 )?
                 .collect::<std::result::Result<_, _>>()?;
             for (id, detected, published, json, before, after) in rows {
-                changes.push(ChangeRecord {
-                    id,
-                    detected_at: instant(&detected)?,
-                    detected_date: instant(&detected)?.with_timezone(&LOCAL_ZONE).date_naive(),
-                    published_at: published.map(|value| instant(&value)).transpose()?,
-                    changes: decode(&json)?,
-                    before: decode(&before)?,
-                    after: decode(&after)?,
-                });
+                changes
+                    .push(ChangeRecord {
+                        id,
+                        detected_at: instant(&detected)?,
+                        detected_date: instant(&detected)?
+                            .with_timezone(&LOCAL_ZONE)
+                            .date_naive(),
+                        published_at: published
+                            .map(|value| instant(&value))
+                            .transpose()?,
+                        changes: decode(&json)?,
+                        before: decode(&before)?,
+                        after: decode(&after)?,
+                    });
             }
         }
         Ok(ArchiveView {

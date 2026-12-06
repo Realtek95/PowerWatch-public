@@ -2,10 +2,10 @@
 //! tray is enabled; only the explicit Exit action ends the process.
 use super::*;
 use tauri::{
-    Emitter,
-    menu::{Menu, MenuItem},
+    Emitter, menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+#[cfg(not(feature = "microsoft-store"))]
 use tauri_plugin_notification::NotificationExt;
 fn open(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -43,12 +43,8 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         })
         .on_tray_icon_event(|tray, event| {
             if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
+                event, TrayIconEvent::Click { button : MouseButton::Left, button_state :
+                MouseButtonState::Up, .. }
             ) {
                 open(tray.app_handle());
             }
@@ -79,7 +75,10 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 if store.is_none() {
                     store = Some(powerwatch_storage::Store::open(&database_path)?);
                 }
-                powerwatch_runtime::tick(store.as_mut().ok_or("worker database")?, Utc::now())?;
+                powerwatch_runtime::tick(
+                    store.as_mut().ok_or("worker database")?,
+                    Utc::now(),
+                )?;
                 Ok(())
             })();
             if result.is_err()
@@ -98,19 +97,21 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             let result = (|| -> Result<(), Box<dyn std::error::Error>> {
                 let state = handle.state::<AppState>();
                 let now = state.now().map_err(|_| "clock")?;
+                #[cfg(feature = "microsoft-store")]
+                let permission = crate::store::notifications_allowed()?;
+                #[cfg(not(feature = "microsoft-store"))]
                 let permission = matches!(
-                    handle.notification().permission_state()?,
+                    handle.notification().permission_state() ?,
                     tauri_plugin_notification::PermissionState::Granted
                 );
                 let (claimed, tooltip) = {
                     let mut repository = state.repo().map_err(|_| "repository lock")?;
                     let mut claimed = Vec::new();
                     for pending in repository.store.pending_notifications()? {
-                        if let Some(record) = repository.store.claim_notification(
-                            &pending.plan.key,
-                            now,
-                            permission,
-                        )? {
+                        if let Some(record) = repository
+                            .store
+                            .claim_notification(&pending.plan.key, now, permission)?
+                        {
                             claimed.push(record);
                         }
                     }
@@ -119,11 +120,16 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(saved) = session
                         .addresses
                         .iter()
-                        .find(|saved| Some(&saved.id) == session.active_address_id.as_ref())
-                        && let Some(snapshot) = repository.store.cached(&address_key(saved))?
+                        .find(|saved| {
+                            Some(&saved.id) == session.active_address_id.as_ref()
+                        })
+                        && let Some(snapshot) = repository
+                            .store
+                            .cached(&address_key(saved))?
                         && let Ok(dashboard) = powerwatch_core::dashboard::build_dashboard(
                             snapshot,
-                            now.with_timezone(&powerwatch_core::time::LOCAL_ZONE)
+                            now
+                                .with_timezone(&powerwatch_core::time::LOCAL_ZONE)
                                 .date_naive(),
                             now,
                         )
@@ -132,7 +138,9 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                             powerwatch_core::model::ScheduleState::Available => {
                                 text::FORECAST_AVAILABLE
                             }
-                            powerwatch_core::model::ScheduleState::Outage => text::FORECAST_OUTAGE,
+                            powerwatch_core::model::ScheduleState::Outage => {
+                                text::FORECAST_OUTAGE
+                            }
                             _ => text::FORECAST_UNKNOWN,
                         };
                         tooltip = text::tooltip(
@@ -145,15 +153,25 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     (claimed, tooltip)
                 };
                 for record in claimed {
-                    let mut notification = handle
-                        .notification()
-                        .builder()
-                        .title(&record.plan.title)
-                        .body(&record.plan.body);
-                    if !record.plan.sound {
-                        notification = notification.silent();
-                    }
-                    if notification.show().is_err() {
+                    #[cfg(feature = "microsoft-store")]
+                    let delivery = crate::store::notify(
+                        &record.plan.title,
+                        &record.plan.body,
+                        record.plan.sound,
+                    );
+                    #[cfg(not(feature = "microsoft-store"))]
+                    let delivery = {
+                        let mut notification = handle
+                            .notification()
+                            .builder()
+                            .title(&record.plan.title)
+                            .body(&record.plan.body);
+                        if !record.plan.sound {
+                            notification = notification.silent();
+                        }
+                        notification.show()
+                    };
+                    if delivery.is_err() {
                         state
                             .repo()
                             .map_err(|_| "repository lock")?

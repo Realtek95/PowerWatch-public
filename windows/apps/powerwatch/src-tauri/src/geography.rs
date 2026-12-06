@@ -59,19 +59,21 @@ impl From<CatalogError> for CommandError {
 }
 pub fn open(directory: &Path, oblast: &str) -> Result<Catalog, CommandError> {
     static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = INSTALL.lock().map_err(|_| CommandError {
-        code: "catalog_unavailable",
-    })?;
-    let (_, bytes, json) =
-        PACKAGES
-            .iter()
-            .find(|(id, _, _)| *id == oblast)
-            .ok_or(CommandError {
-                code: "invalid_selection",
-            })?;
-    let manifest: CatalogManifest = serde_json::from_str(json).map_err(|_| CommandError {
-        code: "catalog_unavailable",
-    })?;
+    let _guard = INSTALL
+        .lock()
+        .map_err(|_| CommandError {
+            code: "catalog_unavailable",
+        })?;
+    let (_, bytes, json) = PACKAGES
+        .iter()
+        .find(|(id, _, _)| *id == oblast)
+        .ok_or(CommandError {
+            code: "invalid_selection",
+        })?;
+    let manifest: CatalogManifest = serde_json::from_str(json)
+        .map_err(|_| CommandError {
+            code: "catalog_unavailable",
+        })?;
     let path = powerwatch_addresses::install(directory, *bytes, &manifest)?;
     Ok(Catalog::open(&path, &manifest.sha256)?)
 }
@@ -128,64 +130,83 @@ pub async fn get_country_catalog(
 ) -> Result<CountryResult, CommandError> {
     let directory = state.catalog_directory.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let catalog = open(&directory, &request.oblast_id)?;
-        let items = match request.kind {
-            CatalogKind::District => catalog
-                .districts(&request.oblast_id)?
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            CatalogKind::Community => catalog
-                .communities(&request.oblast_id, request.district_id.as_deref())?
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            CatalogKind::Settlement => catalog
-                .settlements(
-                    &request.oblast_id,
-                    request.district_id.as_deref(),
-                    request.community_id.as_deref(),
-                )?
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            CatalogKind::Street => catalog
-                .streets(
-                    request.settlement_id.as_deref().ok_or(CommandError {
-                        code: "invalid_selection",
-                    })?,
-                    &request.query,
-                )?
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            CatalogKind::House => catalog
-                .houses(
-                    request.settlement_id.as_deref().ok_or(CommandError {
-                        code: "invalid_selection",
-                    })?,
-                    request.street_id.as_deref().ok_or(CommandError {
-                        code: "invalid_selection",
-                    })?,
-                    &request.query,
-                )?
-                .into_iter()
-                .map(|e| CountryEntry {
-                    id: e.id,
-                    name: e.name,
-                    number: Some(e.number),
-                    building: Some(e.building),
-                    postcode: e.postcode,
-                })
-                .collect(),
-        };
-        Ok(CountryResult {
-            version: catalog.version().into(),
-            items,
+            let catalog = open(&directory, &request.oblast_id)?;
+            let items = match request.kind {
+                CatalogKind::District => {
+                    catalog
+                        .districts(&request.oblast_id)?
+                        .into_iter()
+                        .map(Into::into)
+                        .collect()
+                }
+                CatalogKind::Community => {
+                    catalog
+                        .communities(&request.oblast_id, request.district_id.as_deref())?
+                        .into_iter()
+                        .map(Into::into)
+                        .collect()
+                }
+                CatalogKind::Settlement => {
+                    catalog
+                        .settlements(
+                            &request.oblast_id,
+                            request.district_id.as_deref(),
+                            request.community_id.as_deref(),
+                        )?
+                        .into_iter()
+                        .map(Into::into)
+                        .collect()
+                }
+                CatalogKind::Street => {
+                    catalog
+                        .streets(
+                            request
+                                .settlement_id
+                                .as_deref()
+                                .ok_or(CommandError {
+                                    code: "invalid_selection",
+                                })?,
+                            &request.query,
+                        )?
+                        .into_iter()
+                        .map(Into::into)
+                        .collect()
+                }
+                CatalogKind::House => {
+                    catalog
+                        .houses(
+                            request
+                                .settlement_id
+                                .as_deref()
+                                .ok_or(CommandError {
+                                    code: "invalid_selection",
+                                })?,
+                            request
+                                .street_id
+                                .as_deref()
+                                .ok_or(CommandError {
+                                    code: "invalid_selection",
+                                })?,
+                            &request.query,
+                        )?
+                        .into_iter()
+                        .map(|e| CountryEntry {
+                            id: e.id,
+                            name: e.name,
+                            number: Some(e.number),
+                            building: Some(e.building),
+                            postcode: e.postcode,
+                        })
+                        .collect()
+                }
+            };
+            Ok(CountryResult {
+                version: catalog.version().into(),
+                items,
+            })
         })
-    })
-    .await
-    .map_err(|_| CommandError {
-        code: "internal_error",
-    })?
+        .await
+        .map_err(|_| CommandError {
+            code: "internal_error",
+        })?
 }

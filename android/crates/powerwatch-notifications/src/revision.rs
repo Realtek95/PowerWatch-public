@@ -2,7 +2,9 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use powerwatch_core::{
     history::{ScheduleChange, compare},
-    model::{DaySchedule, ScheduleInterval, ScheduleSnapshot, ScheduleState, normalize_day},
+    model::{
+        DaySchedule, ScheduleInterval, ScheduleSnapshot, ScheduleState, normalize_day,
+    },
     time::LOCAL_ZONE,
 };
 use serde::{Deserialize, Serialize};
@@ -19,8 +21,7 @@ fn piece_usable(
     let Some(provenance) = snapshot
         .queue_provenance
         .as_ref()
-        .or(snapshot.provenance.as_ref())
-    else {
+        .or(snapshot.provenance.as_ref()) else {
         return super::forecast_usable(snapshot, now, interval);
     };
     let mut pieces: Vec<_> = provenance
@@ -33,13 +34,17 @@ fn piece_usable(
         if part.start > cursor {
             return false;
         }
-        if part.evidence.iter().any(|proof| {
-            proof.usable_at(now, chrono::TimeDelta::days(2))
-                && matches!(
-                    & proof.scope, powerwatch_core::grid::SourceScope::Queue(queue)
-                    if snapshot.address.queue.as_deref() == Some(queue.code.as_str())
-                )
-        }) {
+        if part
+            .evidence
+            .iter()
+            .any(|proof| {
+                proof.usable_at(now, chrono::TimeDelta::days(2))
+                    && matches!(
+                        & proof.scope, powerwatch_core::grid::SourceScope::Queue(queue)
+                        if snapshot.address.queue.as_deref() == Some(queue.code.as_str())
+                    )
+            })
+        {
             cursor = cursor.max(part.end.min(end));
         }
         if cursor >= end {
@@ -60,8 +65,7 @@ pub(crate) fn updates_usable(
         .iter()
         .flat_map(|day| &day.intervals)
         .any(|part| {
-            part.end > now
-                && part.state != ScheduleState::Unknown
+            part.end > now && part.state != ScheduleState::Unknown
                 && piece_usable(snapshot, part.start, part.end, now, interval)
         })
 }
@@ -79,11 +83,7 @@ impl ForecastReference {
     pub fn from_snapshot(snapshot: &ScheduleSnapshot) -> Self {
         Self {
             queue: snapshot.address.queue.clone(),
-            days: snapshot
-                .queue_days
-                .as_ref()
-                .unwrap_or(&snapshot.days)
-                .clone(),
+            days: snapshot.queue_days.as_ref().unwrap_or(&snapshot.days).clone(),
             revision: 0,
         }
     }
@@ -148,22 +148,33 @@ impl ForecastReference {
                         .find(|part| part.start <= pair[0] && part.end >= pair[1])
                         .map_or(ScheduleState::Unknown, |part| part.state)
                 };
-                let old = previous.map_or(ScheduleState::Unknown, |old| state(&old.intervals));
-                let observed = if piece_usable(snapshot, pair[0], pair[1], now, interval) {
+                let old = previous
+                    .map_or(ScheduleState::Unknown, |old| state(&old.intervals));
+                let observed = if piece_usable(
+                    snapshot,
+                    pair[0],
+                    pair[1],
+                    now,
+                    interval,
+                ) {
                     state(&day.intervals)
                 } else {
                     ScheduleState::Unknown
                 };
                 let merged = if known(observed) { observed } else { old };
                 date_changed |= pair[1] > now && known(observed) && observed != old;
-                parts.push(ScheduleInterval {
-                    start: pair[0],
-                    end: pair[1],
-                    state: merged,
-                });
+                parts
+                    .push(ScheduleInterval {
+                        start: pair[0],
+                        end: pair[1],
+                        state: merged,
+                    });
             }
             if date_changed
-                && previous.is_none_or(|old| !old.intervals.iter().any(|part| known(part.state)))
+                && previous
+                    .is_none_or(|old| {
+                        !old.intervals.iter().any(|part| known(part.state))
+                    })
             {
                 published.push(day.date);
             }
@@ -178,7 +189,9 @@ impl ForecastReference {
             .iter()
             .filter(|day| day.date >= today && Some(day.date) <= today.succ_opt())
         {
-            if self.queue == next.queue && !next.days.iter().any(|day| day.date == previous.date) {
+            if self.queue == next.queue
+                && !next.days.iter().any(|day| day.date == previous.date)
+            {
                 next.days.push(previous.clone());
             }
         }
@@ -205,6 +218,12 @@ impl ForecastReference {
                     .any(|part| part.end > now)
             })
             .collect();
-        (next, Some(ForecastUpdate { published, changes }))
+        (
+            next,
+            Some(ForecastUpdate {
+                published,
+                changes,
+            }),
+        )
     }
 }

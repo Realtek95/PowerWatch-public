@@ -4,7 +4,9 @@ use rusqlite::{OptionalExtension, params};
 impl Store {
     pub fn http_pause(&self, host: &str) -> Result<Option<DateTime<Utc>>> {
         self.setting::<i64>(&format!("http_pause:{host}"))?
-            .map(|ms| DateTime::from_timestamp_millis(ms).ok_or(StorageError::InvalidTime))
+            .map(|ms| {
+                DateTime::from_timestamp_millis(ms).ok_or(StorageError::InvalidTime)
+            })
             .transpose()
     }
     /// One SQLite statement is atomic across connections/processes. A shorter
@@ -40,9 +42,11 @@ impl Store {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let key = format!("http_slot:{host}");
         let previous: Option<String> = tx
-            .query_row("SELECT value FROM settings WHERE key=?1", [&key], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                [&key],
+                |row| { row.get(0) },
+            )
             .optional()?;
         if let Some(previous) = previous {
             let slot: HttpSlot = crate::decode(&previous)?;
@@ -62,15 +66,22 @@ impl Store {
         Ok(None)
     }
     /// An expired/stale owner must never release a newer request's reservation.
-    pub fn finish_http(&mut self, host: &str, owner: &str, next: DateTime<Utc>) -> Result<bool> {
+    pub fn finish_http(
+        &mut self,
+        host: &str,
+        owner: &str,
+        next: DateTime<Utc>,
+    ) -> Result<bool> {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let key = format!("http_slot:{host}");
         let previous: Option<String> = tx
-            .query_row("SELECT value FROM settings WHERE key=?1", [&key], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                [&key],
+                |row| { row.get(0) },
+            )
             .optional()?;
         let Some(previous) = previous else {
             return Ok(false);
@@ -85,7 +96,7 @@ impl Store {
         };
         tx.execute(
             "UPDATE settings SET value=?2 WHERE key=?1",
-            params![key, crate::encode(&slot)?],
+            params![key, crate ::encode(& slot) ?],
         )?;
         tx.commit()?;
         Ok(true)

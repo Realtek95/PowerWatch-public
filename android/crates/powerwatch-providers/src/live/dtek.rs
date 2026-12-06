@@ -1,14 +1,11 @@
 //! Direct DNEM address observations using the site's ordinary CSRF session.
 //! No browser cookies or challenge execution. Invalid/ambiguous data fail closed.
-use crate::{
-    catalog,
-    http::{FetchError, HttpClient},
-};
+use crate::{catalog, http::{FetchError, HttpClient}};
 use chrono::{DateTime, NaiveDateTime, TimeDelta, TimeZone, Utc};
 use powerwatch_core::{
     grid::{
-        AddressCatalogSelection, AddressInput, EventKind, EvidenceStatus, OutageEvent, Provider,
-        ProviderAddressId, ProviderKind, Queue, SourceEvidence, SourceScope,
+        AddressCatalogSelection, AddressInput, EventKind, EvidenceStatus, OutageEvent,
+        Provider, ProviderAddressId, ProviderKind, Queue, SourceEvidence, SourceScope,
     },
     model::{ScheduleState, SourceStatus},
     time::LOCAL_ZONE,
@@ -98,8 +95,8 @@ fn source_id(parts: &[&str]) -> String {
 }
 fn street_id(city: &str, street: &str) -> String {
     format!(
-        "dtek:{}",
-        serde_json::to_string(&[city, street]).expect("string tuple serialization")
+        "dtek:{}", serde_json::to_string(& [city, street])
+        .expect("string tuple serialization")
     )
 }
 fn csrf_token(page: &str) -> Result<String, FetchError> {
@@ -113,15 +110,9 @@ fn csrf_token(page: &str) -> Result<String, FetchError> {
         if !['\"', '\''].contains(&quote) {
             return Err(FetchError::InvalidData);
         }
-        let token = value[1..]
-            .split_once(quote)
-            .ok_or(FetchError::InvalidData)?
-            .0;
-        if token.is_empty()
-            || token.len() > 512
-            || !token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_+/=".contains(&b))
+        let token = value[1..].split_once(quote).ok_or(FetchError::InvalidData)?.0;
+        if token.is_empty() || token.len() > 512
+            || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_+/=".contains(&b))
         {
             return Err(FetchError::InvalidData);
         }
@@ -156,16 +147,16 @@ fn parse_session(page: &[u8], now: DateTime<Utc>) -> Result<Session, FetchError>
         forecast: ForecastCache {
             fact: (!page.contains("DisconSchedule.showTableFact = false")
                 && !page.contains("DisconSchedule.showCurSchedule = false"))
-            .then(|| {
-                page.split_once("DisconSchedule.fact = ")
-                    .and_then(|(_, json)| {
-                        serde_json::Deserializer::from_str(json)
-                            .into_iter()
-                            .next()
-                            .and_then(Result::ok)
-                    })
-            })
-            .flatten(),
+                .then(|| {
+                    page.split_once("DisconSchedule.fact = ")
+                        .and_then(|(_, json)| {
+                            serde_json::Deserializer::from_str(json)
+                                .into_iter()
+                                .next()
+                                .and_then(Result::ok)
+                        })
+                })
+                .flatten(),
             checked_at: Some(now),
             invalidated: false,
         },
@@ -210,15 +201,17 @@ impl Dtek {
             *session = refreshed;
         }
         let checked = session.forecast.checked_at.ok_or(FetchError::InvalidData)?;
-        let (days, published) = if let Some(value) =
-            session.forecast.fact.as_ref().filter(|value| {
+        let (days, published) = if let Some(value) = session
+            .forecast
+            .fact
+            .as_ref()
+            .filter(|value| {
                 !value["data"].as_array().is_some_and(Vec::is_empty)
-                    && !value["data"]
-                        .as_object()
-                        .is_some_and(serde_json::Map::is_empty)
-            }) {
-            let fact =
-                serde_json::from_value(value.clone()).map_err(|_| FetchError::InvalidData)?;
+                    && !value["data"].as_object().is_some_and(serde_json::Map::is_empty)
+            })
+        {
+            let fact = serde_json::from_value(value.clone())
+                .map_err(|_| FetchError::InvalidData)?;
             let (days, publication, _) = super::dtek_fact::parse(&fact, queue, checked)?;
             (days, Some(publication))
         } else {
@@ -276,18 +269,25 @@ impl Dtek {
     }
     fn bootstrap(http: &HttpClient, now: DateTime<Utc>) -> Result<Session, FetchError> {
         let result = (|| {
-            let first =
-                http.dtek_request(Some(&[("method".into(), "getStreets".into())]), None, now)?;
+            let first = http
+                .dtek_request(
+                    Some(&[("method".into(), "getStreets".into())]),
+                    None,
+                    now,
+                )?;
             if first.status.as_u16() == 400 {
-                let message =
-                    std::str::from_utf8(&first.body).map_err(|_| FetchError::InvalidData)?;
-                if !message.contains("Не вдалося перевірити передані дані")
+                let message = std::str::from_utf8(&first.body)
+                    .map_err(|_| FetchError::InvalidData)?;
+                if !message
+                    .contains(
+                        "Не вдалося перевірити передані дані",
+                    )
                 {
                     return Err(FetchError::InvalidData);
                 }
             } else {
-                let response: serde_json::Value =
-                    serde_json::from_slice(&first.body).map_err(|_| FetchError::InvalidData)?;
+                let response: serde_json::Value = serde_json::from_slice(&first.body)
+                    .map_err(|_| FetchError::InvalidData)?;
                 if response["result"].as_bool() != Some(true) {
                     return Err(FetchError::InvalidData);
                 }
@@ -295,7 +295,7 @@ impl Dtek {
             let page = http.dtek_request(None, None, Utc::now())?;
             parse_session(&page.body, page.checked_at)
         })();
-        if matches!(&result, Err(FetchError::InvalidData)) {
+        if matches!(& result, Err(FetchError::InvalidData)) {
             http.invalid_response("www.dtek-dnem.com.ua")?;
         }
         result
@@ -317,12 +317,14 @@ impl Dtek {
         session: &'a Session,
         settlement: &str,
     ) -> Result<(&'a str, &'a [String]), FetchError> {
-        let name =
-            catalog::unique_settlement_name(OBLAST, settlement).ok_or(FetchError::InvalidData)?;
+        let name = catalog::unique_settlement_name(OBLAST, settlement)
+            .ok_or(FetchError::InvalidData)?;
         let cities: Vec<_> = session
             .streets
             .iter()
-            .filter(|(city, _)| super::address::city_name(city) == super::address::city_name(&name))
+            .filter(|(city, _)| {
+                super::address::city_name(city) == super::address::city_name(&name)
+            })
             .collect();
         let [(city, streets)] = cities.as_slice() else {
             return Err(FetchError::InvalidData);
@@ -350,19 +352,20 @@ impl Dtek {
         let mut slot = self.session.lock().map_err(|_| FetchError::Network)?;
         let session = Self::session(&mut slot, http, now)?;
         let (city, streets) = Self::city(session, settlement)?;
-        Ok(streets
-            .iter()
-            .filter(|street| {
-                !street.is_empty()
-                    && street.chars().count() <= 200
-                    && super::address::street_suggestion_matches(street, &query)
-            })
-            .take(100)
-            .map(|street| powerwatch_core::model::CatalogEntry {
-                id: street_id(city, street),
-                name: street.clone(),
-            })
-            .collect())
+        Ok(
+            streets
+                .iter()
+                .filter(|street| {
+                    !street.is_empty() && street.chars().count() <= 200
+                        && super::address::street_suggestion_matches(street, &query)
+                })
+                .take(100)
+                .map(|street| powerwatch_core::model::CatalogEntry {
+                    id: street_id(city, street),
+                    name: street.clone(),
+                })
+                .collect(),
+        )
     }
     fn read_street(
         &self,
@@ -373,8 +376,7 @@ impl Dtek {
         now: DateTime<Utc>,
     ) -> Result<(String, String, Response, DateTime<Utc>), FetchError> {
         let now = now.max(Utc::now());
-        if !supports(operator, settlement)
-            || street_text.chars().count() > 200
+        if !supports(operator, settlement) || street_text.chars().count() > 200
             || street_text.chars().any(char::is_control)
         {
             return Err(FetchError::InvalidData);
@@ -392,8 +394,7 @@ impl Dtek {
         let city = city.to_string();
         let street = street.to_string();
         let key = (city.clone(), street.clone());
-        if let Some((response, checked)) = session.reads.get(&key)
-            && now >= *checked
+        if let Some((response, checked)) = session.reads.get(&key) && now >= *checked
             && now - *checked < TimeDelta::seconds(60)
         {
             return Ok((city, street, response.clone(), *checked));
@@ -407,7 +408,9 @@ impl Dtek {
             ("data[2][name]".into(), "updateFact".into()),
             ("data[2][value]".into(), String::new()),
         ];
-        let response = match http.dtek_request(Some(&form), Some(&session.csrf), Utc::now()) {
+        let response = match http
+            .dtek_request(Some(&form), Some(&session.csrf), Utc::now())
+        {
             Ok(value) => value,
             Err(error) => {
                 if invalidates_session(&error) {
@@ -428,8 +431,7 @@ impl Dtek {
         match serde_json::from_slice::<Response>(&response.body) {
             Ok(response) if response.result => {
                 session.forecast.observe(&raw, checked);
-                if session.reads.len() >= 8
-                    && !session.reads.contains_key(&key)
+                if session.reads.len() >= 8 && !session.reads.contains_key(&key)
                     && let Some(oldest) = session
                         .reads
                         .iter()
@@ -457,32 +459,36 @@ impl Dtek {
         query: &str,
         now: DateTime<Utc>,
     ) -> Result<Vec<powerwatch_core::model::CatalogEntry>, FetchError> {
-        if query.chars().count() > 40 || query.chars().any(char::is_control) || id.len() > 1500 {
+        if query.chars().count() > 40 || query.chars().any(char::is_control)
+            || id.len() > 1500
+        {
             return Err(FetchError::InvalidData);
         }
-        let keys: [String; 2] =
-            serde_json::from_str(id.strip_prefix("dtek:").ok_or(FetchError::InvalidData)?)
-                .map_err(|_| FetchError::InvalidData)?;
-        let (city, street, response, _) =
-            self.read_street(http, operator, settlement, &keys[1], now)?;
+        let keys: [String; 2] = serde_json::from_str(
+                id.strip_prefix("dtek:").ok_or(FetchError::InvalidData)?,
+            )
+            .map_err(|_| FetchError::InvalidData)?;
+        let (city, street, response, _) = self
+            .read_street(http, operator, settlement, &keys[1], now)?;
         if city != keys[0] || street != keys[1] {
             return Err(FetchError::InvalidData);
         }
         let query = query.trim().to_lowercase();
-        Ok(response
-            .data
-            .into_keys()
-            .filter(|number| {
-                number.chars().count() <= 40
-                    && !number.chars().any(char::is_control)
-                    && number.to_lowercase().contains(&query)
-            })
-            .take(250)
-            .map(|number| powerwatch_core::model::CatalogEntry {
-                id: number.clone(),
-                name: number,
-            })
-            .collect())
+        Ok(
+            response
+                .data
+                .into_keys()
+                .filter(|number| {
+                    number.chars().count() <= 40 && !number.chars().any(char::is_control)
+                        && number.to_lowercase().contains(&query)
+                })
+                .take(250)
+                .map(|number| powerwatch_core::model::CatalogEntry {
+                    id: number.clone(),
+                    name: number,
+                })
+                .collect(),
+        )
     }
     pub fn lookup(
         &self,
@@ -496,15 +502,23 @@ impl Dtek {
             return Err(FetchError::InvalidData);
         }
         input.normalized().map_err(|_| FetchError::InvalidData)?;
-        let (_, name) = catalog::resolve(OBLAST, settlement).ok_or(FetchError::InvalidData)?;
-        if super::address::city_name(&input.settlement) != super::address::city_name(&name) {
+        let (_, name) = catalog::resolve(OBLAST, settlement)
+            .ok_or(FetchError::InvalidData)?;
+        if super::address::city_name(&input.settlement)
+            != super::address::city_name(&name)
+        {
             return Err(FetchError::InvalidData);
         }
-        let (city, street, response, checked) =
-            self.read_street(http, operator, settlement, &input.street, now)?;
-        let mut report = parse_response(response, &city, &street, &input.house, checked)?;
-        if report.queue.is_none()
-            && let Some(queue) = report.internal_queue.clone()
+        let (city, street, response, checked) = self
+            .read_street(http, operator, settlement, &input.street, now)?;
+        let mut report = parse_response(
+            response,
+            &city,
+            &street,
+            &input.house,
+            checked,
+        )?;
+        if report.queue.is_none() && let Some(queue) = report.internal_queue.clone()
             && let Ok(plan) = self.forecast(http, &queue, Utc::now())
         {
             confirm_hidden_queue(&mut report, &queue, &plan, Utc::now());
@@ -533,10 +547,7 @@ fn confirm_hidden_queue(
     }
 }
 fn invalidates_session(error: &FetchError) -> bool {
-    matches!(
-        error,
-        FetchError::Http(400 | 401 | 403) | FetchError::InvalidData
-    )
+    matches!(error, FetchError::Http(400 | 401 | 403) | FetchError::InvalidData)
 }
 fn local_datetime(value: &str) -> Result<DateTime<Utc>, FetchError> {
     for format in [
@@ -572,7 +583,9 @@ fn parse_response(
     let matches: Vec<_> = response
         .data
         .iter()
-        .filter(|(number, _)| number.trim().to_lowercase() == house.trim().to_lowercase())
+        .filter(|(number, _)| {
+            number.trim().to_lowercase() == house.trim().to_lowercase()
+        })
         .collect();
     let [(number, record)] = matches.as_slice() else {
         return Err(FetchError::InvalidData);
@@ -606,27 +619,24 @@ fn parse_response(
         content_hash: None,
     };
     let internal_queue = if let [code] = record.sub_type_reason.as_slice() {
-        code.strip_prefix("GPV").and_then(|value| {
-            let (group, subgroup) = value.split_once('.')?;
-            if group.parse::<u16>().ok()? == 0 || subgroup.parse::<u16>().ok()? == 0 {
-                return None;
-            }
-            Some(Queue {
-                operator_id: OPERATOR.into(),
-                code: value.into(),
+        code.strip_prefix("GPV")
+            .and_then(|value| {
+                let (group, subgroup) = value.split_once('.')?;
+                if group.parse::<u16>().ok()? == 0 || subgroup.parse::<u16>().ok()? == 0
+                {
+                    return None;
+                }
+                Some(Queue {
+                    operator_id: OPERATOR.into(),
+                    code: value.into(),
+                })
             })
-        })
     } else {
         None
     };
-    let queue = response
-        .show_queue
-        .then(|| internal_queue.clone())
-        .flatten();
-    let no_outage = record.kind.is_empty()
-        && record.sub_type.is_empty()
-        && record.start_date.is_empty()
-        && record.end_date.is_empty();
+    let queue = response.show_queue.then(|| internal_queue.clone()).flatten();
+    let no_outage = record.kind.is_empty() && record.sub_type.is_empty()
+        && record.start_date.is_empty() && record.end_date.is_empty();
     let (event, reason, expected_restoration) = if no_outage {
         (None, None, None)
     } else {
@@ -650,7 +660,8 @@ fn parse_response(
         } else {
             record.sub_type.trim().to_string()
         };
-        if reason.is_empty() || reason.chars().any(char::is_control) || reason.chars().count() > 400
+        if reason.is_empty() || reason.chars().any(char::is_control)
+            || reason.chars().count() > 400
         {
             return Err(FetchError::InvalidData);
         }

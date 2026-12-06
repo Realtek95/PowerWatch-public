@@ -69,23 +69,29 @@ pub fn parse(
                     _ => ScheduleState::Unknown,
                 }
             };
-            intervals.push(ScheduleInterval {
-                start: local_instant(date, slot.start).map_err(|_| FetchError::InvalidData)?,
-                end: local_instant(date, slot.end).map_err(|_| FetchError::InvalidData)?,
-                state,
-            });
+            intervals
+                .push(ScheduleInterval {
+                    start: local_instant(date, slot.start)
+                        .map_err(|_| FetchError::InvalidData)?,
+                    end: local_instant(date, slot.end)
+                        .map_err(|_| FetchError::InvalidData)?,
+                    state,
+                });
         }
         if applied && day.status == "NoOutages" && intervals.is_empty() {
-            intervals.push(ScheduleInterval {
-                start: local_instant(date, 0).map_err(|_| FetchError::InvalidData)?,
-                end: local_instant(date, 1440).map_err(|_| FetchError::InvalidData)?,
-                state: ScheduleState::Available,
-            });
+            intervals
+                .push(ScheduleInterval {
+                    start: local_instant(date, 0).map_err(|_| FetchError::InvalidData)?,
+                    end: local_instant(date, 1440).map_err(|_| FetchError::InvalidData)?,
+                    state: ScheduleState::Available,
+                });
         }
         days.push(normalize_day(date, &intervals).map_err(|_| FetchError::InvalidData)?);
     }
     let today = now.with_timezone(&LOCAL_ZONE).date_naive();
-    if days[0].date != today || Some(days[1].date) != today.checked_add_days(Days::new(1)) {
+    if days[0].date != today
+        || Some(days[1].date) != today.checked_add_days(Days::new(1))
+    {
         return Err(FetchError::InvalidData);
     }
     let mut proof = evidence(
@@ -97,8 +103,9 @@ pub fn parse(
         now,
         Some(group.updated_on),
     );
-    proof.valid_until =
-        Some(local_instant(days[1].date, 1440).map_err(|_| FetchError::InvalidData)?);
+    proof.valid_until = Some(
+        local_instant(days[1].date, 1440).map_err(|_| FetchError::InvalidData)?,
+    );
     Ok(SourceSchedule {
         retained: false,
         days,

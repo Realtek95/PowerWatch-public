@@ -1,7 +1,7 @@
 //! Source-independent comparisons and completed-day statistics.
-use crate::model::{DaySchedule, ScheduleInterval, ScheduleSnapshot, ScheduleState};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use crate::model::{DaySchedule, ScheduleInterval, ScheduleSnapshot, ScheduleState};
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
@@ -25,20 +25,22 @@ pub struct ScheduleChange {
 }
 /// Receipt/publication timestamps and display labels do not version a schedule.
 pub fn signature(snapshot: &ScheduleSnapshot) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&(
-        &snapshot.provider_id,
-        &snapshot.address.id,
-        &snapshot.address.queue,
-        &snapshot.source_status,
-        &snapshot.reason,
-        &snapshot.expected_restoration,
-        snapshot.queue_days.as_ref().unwrap_or(&snapshot.days),
-        snapshot
-            .address_check
-            .as_ref()
-            .and_then(|check| check.event.as_ref())
-            .map(|event| &event.id),
-    ))
+    serde_json::to_string(
+        &(
+            &snapshot.provider_id,
+            &snapshot.address.id,
+            &snapshot.address.queue,
+            &snapshot.source_status,
+            &snapshot.reason,
+            &snapshot.expected_restoration,
+            snapshot.queue_days.as_ref().unwrap_or(&snapshot.days),
+            snapshot
+                .address_check
+                .as_ref()
+                .and_then(|check| check.event.as_ref())
+                .map(|event| &event.id),
+        ),
+    )
 }
 pub fn outage_periods(days: &[DaySchedule]) -> Vec<ScheduleInterval> {
     let mut intervals: Vec<_> = days
@@ -50,9 +52,7 @@ pub fn outage_periods(days: &[DaySchedule]) -> Vec<ScheduleInterval> {
     intervals.sort_by_key(|item| item.start);
     let mut result: Vec<ScheduleInterval> = Vec::new();
     for item in intervals {
-        if let Some(last) = result.last_mut()
-            && last.end == item.start
-        {
+        if let Some(last) = result.last_mut() && last.end == item.start {
             last.end = item.end;
         } else {
             result.push(item);
@@ -91,28 +91,23 @@ fn comparable_days(
             };
             let a = state(day);
             let b = state(current);
-            let definite =
-                |state| matches!(state, ScheduleState::Available | ScheduleState::Outage);
+            let definite = |state| {
+                matches!(state, ScheduleState::Available | ScheduleState::Outage)
+            };
             let comparable = definite(a) && definite(b);
             coverage_changed |= a != b && !comparable;
-            old_parts.push(ScheduleInterval {
-                start: pair[0],
-                end: pair[1],
-                state: if comparable {
-                    a
-                } else {
-                    ScheduleState::Unknown
-                },
-            });
-            new_parts.push(ScheduleInterval {
-                start: pair[0],
-                end: pair[1],
-                state: if comparable {
-                    b
-                } else {
-                    ScheduleState::Unknown
-                },
-            });
+            old_parts
+                .push(ScheduleInterval {
+                    start: pair[0],
+                    end: pair[1],
+                    state: if comparable { a } else { ScheduleState::Unknown },
+                });
+            new_parts
+                .push(ScheduleInterval {
+                    start: pair[0],
+                    end: pair[1],
+                    state: if comparable { b } else { ScheduleState::Unknown },
+                });
         }
         old.push(DaySchedule {
             date: day.date,
@@ -127,13 +122,15 @@ fn comparable_days(
 }
 /// Match exact periods first, then overlapping revisions. Complex changes retain
 /// both complete snapshots in storage; an unmatched single pair is a move.
-pub fn compare(before: &ScheduleSnapshot, after: &ScheduleSnapshot) -> Vec<ScheduleChange> {
+pub fn compare(
+    before: &ScheduleSnapshot,
+    after: &ScheduleSnapshot,
+) -> Vec<ScheduleChange> {
     let mut previous = before.clone();
     let mut current = after.clone();
     previous.days = previous.queue_days.take().unwrap_or(previous.days);
     current.days = current.queue_days.take().unwrap_or(current.days);
-    if previous.address_check.is_some()
-        && current.address_check.is_none()
+    if previous.address_check.is_some() && current.address_check.is_none()
         && current.source_status == crate::model::SourceStatus::Unknown
     {
         current.source_status = previous.source_status.clone();
@@ -141,13 +138,12 @@ pub fn compare(before: &ScheduleSnapshot, after: &ScheduleSnapshot) -> Vec<Sched
         current.expected_restoration = previous.expected_restoration;
         current.address_check = previous.address_check.clone();
     }
-    previous
-        .days
-        .retain(|day| after.days.iter().any(|other| other.date == day.date));
-    current
-        .days
-        .retain(|day| before.days.iter().any(|other| other.date == day.date));
-    let (old_days, new_days, coverage_changed) = comparable_days(&previous.days, &current.days);
+    previous.days.retain(|day| after.days.iter().any(|other| other.date == day.date));
+    current.days.retain(|day| before.days.iter().any(|other| other.date == day.date));
+    let (old_days, new_days, coverage_changed) = comparable_days(
+        &previous.days,
+        &current.days,
+    );
     previous.days = old_days;
     current.days = new_days;
     let before = &previous;
@@ -159,11 +155,12 @@ pub fn compare(before: &ScheduleSnapshot, after: &ScheduleSnapshot) -> Vec<Sched
     new.retain(|item| !exact.contains(item));
     let mut changes = Vec::new();
     if coverage_changed {
-        changes.push(ScheduleChange {
-            kind: ChangeKind::DataAvailability,
-            before: None,
-            after: None,
-        });
+        changes
+            .push(ScheduleChange {
+                kind: ChangeKind::DataAvailability,
+                before: None,
+                after: None,
+            });
     }
     while let Some(previous) = old.pop() {
         let matched = new
@@ -171,16 +168,18 @@ pub fn compare(before: &ScheduleSnapshot, after: &ScheduleSnapshot) -> Vec<Sched
             .enumerate()
             .filter(|(_, item)| item.start < previous.end && previous.start < item.end)
             .max_by_key(|(_, item)| {
-                (item.end.min(previous.end) - item.start.max(previous.start)).num_seconds()
+                (item.end.min(previous.end) - item.start.max(previous.start))
+                    .num_seconds()
             })
             .map(|(index, _)| index)
             .or_else(|| (old.is_empty() && new.len() == 1).then_some(0));
         let Some(index) = matched else {
-            changes.push(ScheduleChange {
-                kind: ChangeKind::Cancelled,
-                before: Some(previous),
-                after: None,
-            });
+            changes
+                .push(ScheduleChange {
+                    kind: ChangeKind::Cancelled,
+                    before: Some(previous),
+                    after: None,
+                });
             continue;
         };
         let current = new.remove(index);
@@ -191,21 +190,26 @@ pub fn compare(before: &ScheduleSnapshot, after: &ScheduleSnapshot) -> Vec<Sched
         } else {
             ChangeKind::Shortened
         };
-        changes.push(ScheduleChange {
-            kind,
-            before: Some(previous),
-            after: Some(current),
-        });
+        changes
+            .push(ScheduleChange {
+                kind,
+                before: Some(previous),
+                after: Some(current),
+            });
     }
-    changes.extend(new.into_iter().map(|item| ScheduleChange {
-        kind: ChangeKind::Added,
-        before: None,
-        after: Some(item),
-    }));
+    changes
+        .extend(
+            new
+                .into_iter()
+                .map(|item| ScheduleChange {
+                    kind: ChangeKind::Added,
+                    before: None,
+                    after: Some(item),
+                }),
+        );
     for (changed, kind) in [
         (
-            before.source_status != after.source_status
-                || before.reason != after.reason
+            before.source_status != after.source_status || before.reason != after.reason
                 || before
                     .address_check
                     .as_ref()
@@ -218,10 +222,7 @@ pub fn compare(before: &ScheduleSnapshot, after: &ScheduleSnapshot) -> Vec<Sched
                         .map(|event| &event.id),
             ChangeKind::SourceStatus,
         ),
-        (
-            before.address.queue != after.address.queue,
-            ChangeKind::Queue,
-        ),
+        (before.address.queue != after.address.queue, ChangeKind::Queue),
         (
             before.expected_restoration != after.expected_restoration
                 && (after.source_status != crate::model::SourceStatus::Unknown
@@ -230,19 +231,21 @@ pub fn compare(before: &ScheduleSnapshot, after: &ScheduleSnapshot) -> Vec<Sched
         ),
     ] {
         if changed {
-            changes.push(ScheduleChange {
-                kind,
-                before: None,
-                after: None,
-            });
+            changes
+                .push(ScheduleChange {
+                    kind,
+                    before: None,
+                    after: None,
+                });
         }
     }
     if changes.is_empty() && signature(before).ok() != signature(after).ok() {
-        changes.push(ScheduleChange {
-            kind: ChangeKind::IntervalsRevised,
-            before: None,
-            after: None,
-        });
+        changes
+            .push(ScheduleChange {
+                kind: ChangeKind::IntervalsRevised,
+                before: None,
+                after: None,
+            });
     }
     changes
 }
@@ -296,19 +299,14 @@ pub fn statistics(days: &[ArchivedDay]) -> WeekStatistics {
             .iter()
             .filter(|day| day.quality == ArchiveQuality::Missing)
             .count(),
-        average_complete_day_seconds: (!complete.is_empty()).then(|| {
-            complete
-                .iter()
-                .map(|day| day.known_outage_seconds)
-                .sum::<i64>()
-                / complete.len() as i64
-        }),
+        average_complete_day_seconds: (!complete.is_empty())
+            .then(|| {
+                complete.iter().map(|day| day.known_outage_seconds).sum::<i64>()
+                    / complete.len() as i64
+            }),
         outage_count: outage_periods(
-            &days
-                .iter()
-                .filter_map(|day| day.day.clone())
-                .collect::<Vec<_>>(),
-        )
-        .len(),
+                &days.iter().filter_map(|day| day.day.clone()).collect::<Vec<_>>(),
+            )
+            .len(),
     }
 }

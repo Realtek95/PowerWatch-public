@@ -32,8 +32,7 @@ pub fn install(
     compressed: impl Read,
     manifest: &CatalogManifest,
 ) -> Result<PathBuf> {
-    if manifest.schema != 1
-        || manifest.sha256.len() != 64
+    if manifest.schema != 1 || manifest.sha256.len() != 64
         || !manifest.sha256.bytes().all(|b| b.is_ascii_hexdigit())
         || manifest.bytes > 4 * 1024 * 1024 * 1024
     {
@@ -49,17 +48,15 @@ pub fn install(
         return Ok(target);
     }
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let temp = directory.join(format!(
-        "addresses-{}-{}-{}.part",
-        manifest.sha256,
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temp = directory
+        .join(
+            format!(
+                "addresses-{}-{}-{}.part", manifest.sha256, std::process::id(), NEXT
+                .fetch_add(1, Ordering::Relaxed)
+            ),
+        );
     let result = (|| {
-        let mut output = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temp)?;
+        let mut output = OpenOptions::new().create_new(true).write(true).open(&temp)?;
         let decoder: Box<dyn Read + '_> = match manifest.compression {
             CatalogCompression::Gzip => Box::new(GzDecoder::new(compressed)),
             CatalogCompression::Xz => {
@@ -79,14 +76,18 @@ pub fn install(
             hash.update(&buffer[..n]);
             output.write_all(&buffer[..n])?;
         }
-        if length != manifest.bytes || format!("{:x}", hash.finalize()) != manifest.sha256 {
+        if length != manifest.bytes
+            || format!("{:x}", hash.finalize()) != manifest.sha256
+        {
             return Err(CatalogError::InvalidPackage);
         }
         output.sync_all()?;
         drop(output);
         Catalog::open(&temp, &manifest.sha256)?;
         if let Err(error) = fs::rename(&temp, &target) {
-            if !target.exists() || File::open(&target)?.metadata()?.len() != manifest.bytes {
+            if !target.exists()
+                || File::open(&target)?.metadata()?.len() != manifest.bytes
+            {
                 return Err(error.into());
             }
             Catalog::open(&target, &manifest.sha256)?;

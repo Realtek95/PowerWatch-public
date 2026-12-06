@@ -1,5 +1,6 @@
 export type ScheduleState = "available" | "outage" | "switching" | "unknown";
 export interface RuntimeInfo {
+  updatesManagedByStore?: boolean;
   startInSettings?: boolean;
   platform?: "windows" | "android" | "other";
   developerTools: boolean;
@@ -41,6 +42,7 @@ export interface UpdateResult {
 }
 
 export interface AppInfo {
+  updatesManagedByStore?: boolean;
   name: string;
   author: string;
   version: string;
@@ -200,12 +202,13 @@ export interface DayBand {
   label: string;
   start: string;
   end: string;
-  ticks: { position: number; label: string }[];
+  ticks: { position: number; label: string; major?: boolean }[];
   segments: {
     intervalIndex: number;
     top: number;
     height: number;
     state: ScheduleState;
+    label?: string;
   }[];
   nowPosition: number | null;
 }
@@ -220,7 +223,10 @@ export interface Dashboard {
     staleAfterSeconds: number;
   };
   snapshot: {
-    planSuspensions?: { date: string }[];
+    planSuspensions?: {
+      date: string;
+      evidence?: { scope: { kind: string } };
+    }[];
     queueDays?: DaySchedule[] | null;
     addressCheck?: {
       catalog: { providerId: string; streetId: string; houseId: string };
@@ -232,7 +238,14 @@ export interface Dashboard {
         validUntil: string | null;
         status: string;
       };
-      event: { id: string; expectedRestoration: string | null } | null;
+      event: {
+        id: string;
+        expectedRestoration: string | null;
+        kind?: string;
+        start?: string;
+        end?: string | null;
+        reason?: string | null;
+      } | null;
       queue: { operatorId: string; code: string } | null;
     } | null;
     provenance?:

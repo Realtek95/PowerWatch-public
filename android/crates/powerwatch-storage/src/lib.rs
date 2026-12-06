@@ -5,9 +5,7 @@ mod history_identity;
 mod http_policy;
 mod maintenance;
 mod notifications;
-pub use archive::{ArchiveView, ChangeRecord, HistoryAddress};
 use chrono::{DateTime, Utc};
-pub use notifications::{NotificationRecord, PollState};
 use powerwatch_core::{
     model::{Address, ScheduleSnapshot, normalize_day},
     session::{AddressBook, SavedAddress},
@@ -16,6 +14,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::Path;
 use thiserror::Error;
+pub use archive::{ArchiveView, ChangeRecord, HistoryAddress};
+pub use notifications::{NotificationRecord, PollState};
 pub type Result<T> = std::result::Result<T, StorageError>;
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -37,13 +37,8 @@ pub struct Store {
 }
 pub fn address_key(saved: &SavedAddress) -> String {
     format!(
-        "{}:{}{}:{}{}:{}",
-        saved.id.len(),
-        saved.id,
-        saved.address.provider_id.len(),
-        saved.address.provider_id,
-        saved.address.id.len(),
-        saved.address.id
+        "{}:{}{}:{}{}:{}", saved.id.len(), saved.id, saved.address.provider_id.len(),
+        saved.address.provider_id, saved.address.id.len(), saved.address.id
     )
 }
 pub(crate) fn encode<T: Serialize>(value: &T) -> Result<String> {
@@ -57,10 +52,7 @@ pub(crate) fn instant(value: &str) -> Result<DateTime<Utc>> {
 }
 impl Store {
     pub fn path(&self) -> Option<std::path::PathBuf> {
-        self.conn
-            .path()
-            .filter(|path| !path.is_empty())
-            .map(std::path::PathBuf::from)
+        self.conn.path().filter(|path| !path.is_empty()).map(std::path::PathBuf::from)
     }
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::from_connection(Connection::open(path)?)
@@ -71,7 +63,8 @@ impl Store {
     fn from_connection(mut conn: Connection) -> Result<Self> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match version {
             0 => {
@@ -88,15 +81,22 @@ impl Store {
     pub fn setting<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         let json: Option<String> = self
             .conn
-            .query_row("SELECT value FROM settings WHERE key=?1", [key], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                [key],
+                |row| { row.get(0) },
+            )
             .optional()?;
         json.map(|value| decode(&value)).transpose()
     }
-    pub fn settings_with_prefix<T: DeserializeOwned>(&self, prefix: &str) -> Result<Vec<T>> {
+    pub fn settings_with_prefix<T: DeserializeOwned>(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<T>> {
         self.conn
-            .prepare("SELECT value FROM settings WHERE substr(key,1,length(?1))=?1 ORDER BY key")?
+            .prepare(
+                "SELECT value FROM settings WHERE substr(key,1,length(?1))=?1 ORDER BY key",
+            )?
             .query_map([prefix], |row| row.get::<_, String>(0))?
             .map(|value| decode(&value?))
             .collect()
@@ -209,9 +209,7 @@ impl Store {
         let Some(latest) = self.cached(key)? else {
             return Ok(None);
         };
-        let date = now
-            .with_timezone(&powerwatch_core::time::LOCAL_ZONE)
-            .date_naive();
+        let date = now.with_timezone(&powerwatch_core::time::LOCAL_ZONE).date_naive();
         let known = |snapshot: &ScheduleSnapshot| {
             snapshot.received_at <= now
                 && snapshot
@@ -221,9 +219,12 @@ impl Store {
                     .iter()
                     .any(|day| {
                         day.date == date
-                            && day.intervals.iter().any(|part| {
-                                part.state != powerwatch_core::model::ScheduleState::Unknown
-                            })
+                            && day
+                                .intervals
+                                .iter()
+                                .any(|part| {
+                                    part.state != powerwatch_core::model::ScheduleState::Unknown
+                                })
                     })
         };
         if known(&latest) {
@@ -239,8 +240,7 @@ impl Store {
             let snapshot: ScheduleSnapshot = decode(&row?)?;
             if snapshot.provider_id == latest.provider_id
                 && snapshot.address.id == latest.address.id
-                && snapshot.address.queue == latest.address.queue
-                && known(&snapshot)
+                && snapshot.address.queue == latest.address.queue && known(&snapshot)
             {
                 return Ok(Some(snapshot));
             }
@@ -257,26 +257,17 @@ impl Store {
         now: DateTime<Utc>,
     ) -> Result<Option<AddressBook>> {
         if address.queue == snapshot.address.queue
-            || address
-                .details
-                .as_ref()
-                .is_none_or(|details| details.queue.is_none())
+            || address.details.as_ref().is_none_or(|details| details.queue.is_none())
         {
             return Ok(None);
         }
         let details = address.details.as_ref().ok_or(StorageError::Schema)?;
-        let check = snapshot
-            .address_check
-            .as_ref()
-            .ok_or(StorageError::Schema)?;
+        let check = snapshot.address_check.as_ref().ok_or(StorageError::Schema)?;
         let operator = details
             .operator
             .as_ref()
             .or_else(|| {
-                details
-                    .selection
-                    .as_ref()
-                    .map(|selection| &selection.operator)
+                details.selection.as_ref().map(|selection| &selection.operator)
             })
             .ok_or(StorageError::Schema)?;
         let queue = check.queue.as_ref().ok_or(StorageError::Schema)?;
@@ -284,24 +275,24 @@ impl Store {
             || check.binding.provider_id != check.evidence.provider.id
             || check.catalog.provider_id != check.binding.provider_id
             || check.binding.checked_at > now
-            || !check
-                .evidence
-                .usable_at(now, chrono::TimeDelta::minutes(45))
+            || !check.evidence.usable_at(now, chrono::TimeDelta::minutes(45))
             || check.evidence.scope
                 != (powerwatch_core::grid::SourceScope::Address {
                     operator_id: operator.id.clone(),
                     source_id: check.binding.source_id.clone(),
-                })
-            || queue.operator_id != operator.id
+                }) || queue.operator_id != operator.id
             || snapshot.address.queue.as_deref() != Some(queue.code.as_str())
         {
             return Err(StorageError::Schema);
         }
-        let mut book: AddressBook = decode(&tx.query_row(
-            "SELECT value FROM settings WHERE key='address_book'",
-            [],
-            |row| row.get::<_, String>(0),
-        )?)?;
+        let mut book: AddressBook = decode(
+            &tx
+                .query_row(
+                    "SELECT value FROM settings WHERE key='address_book'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )?,
+        )?;
         let id = book
             .state()
             .addresses
@@ -311,15 +302,15 @@ impl Store {
             .id
             .clone();
         book.confirm_address(
-            &id,
-            powerwatch_core::grid::AddressVerification {
-                operator: operator.clone(),
-                binding: check.binding.clone(),
-                catalog: check.catalog.clone(),
-                queue: check.queue.clone(),
-            },
-        )
-        .map_err(|_| StorageError::Schema)?;
+                &id,
+                powerwatch_core::grid::AddressVerification {
+                    operator: operator.clone(),
+                    binding: check.binding.clone(),
+                    catalog: check.catalog.clone(),
+                    queue: check.queue.clone(),
+                },
+            )
+            .map_err(|_| StorageError::Schema)?;
         snapshot.address = book
             .get(&id)
             .map_err(|_| StorageError::AddressMissing)?
@@ -356,11 +347,7 @@ impl Store {
                 return Err(StorageError::Schema);
             }
         }
-        if snapshot
-            .days
-            .windows(2)
-            .any(|pair| pair[0].date == pair[1].date)
-        {
+        if snapshot.days.windows(2).any(|pair| pair[0].date == pair[1].date) {
             return Err(StorageError::Schema);
         }
         let metadata: Option<String> = self
@@ -372,30 +359,34 @@ impl Store {
             )
             .optional()?;
         let address: Address = decode(&metadata.ok_or(StorageError::AddressMissing)?)?;
-        if address.provider_id != snapshot.provider_id || address.id != snapshot.address.id {
+        if address.provider_id != snapshot.provider_id
+            || address.id != snapshot.address.id
+        {
             return Err(StorageError::AddressMissing);
         }
         self.reconcile(now)?;
         let previous = self.cached(key)?;
-        let reference = self.notification_reference(key)?.unwrap_or_else(|| {
-            powerwatch_notifications::ForecastReference::from_snapshot(&snapshot)
-        });
+        let reference = self
+            .notification_reference(key)?
+            .unwrap_or_else(|| {
+                powerwatch_notifications::ForecastReference::from_snapshot(&snapshot)
+            });
         let reference = reference
-            .advance(
-                &snapshot,
-                now,
-                self.load_book()?.state().check_interval_minutes,
-            )
+            .advance(&snapshot, now, self.load_book()?.state().check_interval_minutes)
             .0;
-        let today = now
-            .with_timezone(&powerwatch_core::time::LOCAL_ZONE)
-            .date_naive();
+        let today = now.with_timezone(&powerwatch_core::time::LOCAL_ZONE).date_naive();
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO notification_baselines(address_key,baseline_json) VALUES(?1,?2) ON CONFLICT(address_key) DO UPDATE SET baseline_json=excluded.baseline_json",
             params![key, encode(& reference) ?],
         )?;
-        let updated_book = Self::source_queue_update(&tx, key, &address, &mut snapshot, now)?;
+        let updated_book = Self::source_queue_update(
+            &tx,
+            key,
+            &address,
+            &mut snapshot,
+            now,
+        )?;
         let changes = previous
             .as_ref()
             .map(|old| powerwatch_core::history::compare(old, &snapshot))
@@ -408,7 +399,7 @@ impl Store {
             )?;
             tx.execute(
                 "UPDATE addresses SET address_json=?1 WHERE key=?2",
-                params![encode(&snapshot.address)?, key],
+                params![encode(& snapshot.address) ?, key],
             )?;
         }
         tx.execute(
@@ -418,9 +409,7 @@ impl Store {
                 .received_at.to_rfc3339(), json
             ],
         )?;
-        if !changes.is_empty()
-            && let Some(old) = previous
-        {
+        if !changes.is_empty() && let Some(old) = previous {
             tx.execute(
                 "INSERT INTO schedule_changes(address_key,detected_at,published_at,changes_json,before_json,after_json) VALUES(?1,?2,?3,?4,?5,?6)",
                 params![

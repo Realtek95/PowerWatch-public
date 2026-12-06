@@ -2,8 +2,7 @@
 use crate::http::FetchError;
 use chrono::{DateTime, Days, NaiveDateTime, TimeDelta, TimeZone, Utc};
 use powerwatch_core::{
-    grid::Queue,
-    model::{DaySchedule, ScheduleInterval, ScheduleState, normalize_day},
+    grid::Queue, model::{DaySchedule, ScheduleInterval, ScheduleState, normalize_day},
     time::{LOCAL_ZONE, day_bounds, local_instant},
 };
 use serde::Deserialize;
@@ -34,9 +33,7 @@ pub(super) fn parse(
         return Err(FetchError::InvalidData);
     }
     let today = now.with_timezone(&LOCAL_ZONE).date_naive();
-    let tomorrow = today
-        .checked_add_days(Days::new(1))
-        .ok_or(FetchError::InvalidData)?;
+    let tomorrow = today.checked_add_days(Days::new(1)).ok_or(FetchError::InvalidData)?;
     let mut days = Vec::new();
     let mut found = false;
     for date in [today, tomorrow] {
@@ -67,12 +64,14 @@ pub(super) fn parse(
                 };
                 for (offset, state) in halves.into_iter().enumerate() {
                     let minute = minute + offset as u16 * 30;
-                    intervals.push(ScheduleInterval {
-                        start: local_instant(date, minute).map_err(|_| FetchError::InvalidData)?,
-                        end: local_instant(date, minute + 30)
-                            .map_err(|_| FetchError::InvalidData)?,
-                        state,
-                    });
+                    intervals
+                        .push(ScheduleInterval {
+                            start: local_instant(date, minute)
+                                .map_err(|_| FetchError::InvalidData)?,
+                            end: local_instant(date, minute + 30)
+                                .map_err(|_| FetchError::InvalidData)?,
+                            state,
+                        });
                 }
             }
         }
@@ -80,7 +79,9 @@ pub(super) fn parse(
     }
     Ok((days, publication, found))
 }
-fn empty_or_map<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<FactData, D::Error> {
+fn empty_or_map<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<FactData, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     if value.as_array().is_some_and(Vec::is_empty) {
         return Ok(BTreeMap::new());

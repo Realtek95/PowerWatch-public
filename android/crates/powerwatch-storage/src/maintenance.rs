@@ -15,10 +15,7 @@ impl Store {
         let tx = self.conn.transaction()?;
         let cutoff = (now - TimeDelta::days(30)).to_rfc3339();
         tx.execute("DELETE FROM snapshots WHERE received_at<?1", [&cutoff])?;
-        tx.execute(
-            "DELETE FROM schedule_changes WHERE detected_at<?1",
-            [&cutoff],
-        )?;
+        tx.execute("DELETE FROM schedule_changes WHERE detected_at<?1", [&cutoff])?;
         tx.execute(
             "DELETE FROM notifications WHERE updated_at<?1 AND state!='planned'",
             [&cutoff],
@@ -31,9 +28,7 @@ impl Store {
         let page_size: i64 = self
             .conn
             .query_row("PRAGMA page_size", [], |row| row.get(0))?;
-        let pages: i64 = self
-            .conn
-            .query_row("PRAGMA page_count", [], |row| row.get(0))?;
+        let pages: i64 = self.conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
         let free: i64 = self
             .conn
             .query_row("PRAGMA freelist_count", [], |row| row.get(0))?;

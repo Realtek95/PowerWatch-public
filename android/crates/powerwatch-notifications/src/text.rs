@@ -10,10 +10,7 @@ pub struct NotificationText {
 }
 impl NotificationText {
     fn new(event: &str, body: String) -> Self {
-        Self {
-            event: event.into(),
-            body,
-        }
+        Self { event: event.into(), body }
     }
 }
 pub fn title(label: &str, event: &str) -> String {
@@ -23,9 +20,7 @@ fn clock(at: DateTime<Utc>) -> String {
     at.with_timezone(&LOCAL_ZONE).format("%H:%M").to_string()
 }
 fn dated_time(at: DateTime<Utc>) -> String {
-    at.with_timezone(&LOCAL_ZONE)
-        .format("%d.%m о %H:%M")
-        .to_string()
+    at.with_timezone(&LOCAL_ZONE).format("%d.%m о %H:%M").to_string()
 }
 fn forecast(at: DateTime<Utc>) -> String {
     format!("За графіком {}.", dated_time(at))
@@ -39,9 +34,13 @@ pub fn warning(at: DateTime<Utc>, sending_at: DateTime<Utc>) -> NotificationText
     }
     let remaining = at - sending_at;
     let whole_minutes = remaining.num_minutes();
-    let minutes =
-        (whole_minutes + i64::from(remaining > chrono::TimeDelta::minutes(whole_minutes))).max(1);
-    NotificationText::new(&format!("Відключення через {minutes} хв"), forecast(at))
+    let minutes = (whole_minutes
+        + i64::from(remaining > chrono::TimeDelta::minutes(whole_minutes)))
+        .max(1);
+    NotificationText::new(
+        &format!("Відключення через {minutes} хв"),
+        forecast(at),
+    )
 }
 pub fn forecast_start(at: DateTime<Utc>) -> NotificationText {
     NotificationText::new("Планове відключення", forecast(at))
@@ -49,7 +48,9 @@ pub fn forecast_start(at: DateTime<Utc>) -> NotificationText {
 pub fn queue_changed(before: &str, after: &str) -> NotificationText {
     NotificationText::new(
         "Чергу змінено",
-        format!("Оператор змінив вашу чергу: {before} → {after}."),
+        format!(
+            "Оператор змінив вашу чергу: {before} → {after}."
+        ),
     )
 }
 pub fn forecast_end(at: DateTime<Utc>) -> NotificationText {
@@ -59,9 +60,7 @@ fn period_range(period: &ScheduleInterval, include_date: bool) -> String {
     let start = period.start.with_timezone(&LOCAL_ZONE);
     let end = period.end.with_timezone(&LOCAL_ZONE);
     let finish = if Some(end.date_naive()) == start.date_naive().succ_opt()
-        && end.hour() == 0
-        && end.minute() == 0
-        && end.second() == 0
+        && end.hour() == 0 && end.minute() == 0 && end.second() == 0
         && end.nanosecond() == 0
     {
         "24:00".into()
@@ -89,7 +88,9 @@ fn publication(dates: &[NaiveDate], today: NaiveDate) -> NotificationText {
         let body = if event == "Нові графіки" {
             format!("Опубліковано на {}.", date.format("%d.%m"))
         } else {
-            format!("Розклад на {} опубліковано.", date.format("%d.%m"))
+            format!(
+                "Розклад на {} опубліковано.", date.format("%d.%m")
+            )
         };
         return NotificationText::new(event, body);
     }
@@ -98,9 +99,15 @@ fn publication(dates: &[NaiveDate], today: NaiveDate) -> NotificationText {
         .map(|date| date.format("%d.%m").to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    NotificationText::new("Нові графіки", format!("Опубліковано на {dates}."))
+    NotificationText::new(
+        "Нові графіки",
+        format!("Опубліковано на {dates}."),
+    )
 }
-pub fn schedule_update(update: &crate::ForecastUpdate, now: DateTime<Utc>) -> NotificationText {
+pub fn schedule_update(
+    update: &crate::ForecastUpdate,
+    now: DateTime<Utc>,
+) -> NotificationText {
     if !update.published.is_empty() {
         return publication(
             &update.published,
@@ -121,41 +128,40 @@ pub fn schedule_update(update: &crate::ForecastUpdate, now: DateTime<Utc>) -> No
                     format!("{}.", period_range(before, true)),
                 );
             }
-            (_, Some(before), Some(after))
-                if before.start != after.start || before.end != after.end =>
-            {
+            (
+                _,
+                Some(before),
+                Some(after),
+            ) if before.start != after.start || before.end != after.end => {
                 let same_date = before.start.with_timezone(&LOCAL_ZONE).date_naive()
                     == after.start.with_timezone(&LOCAL_ZONE).date_naive();
                 return NotificationText::new(
                     "Час відключення змінено",
                     format!(
-                        "{} → {}.",
-                        period_range(before, true),
-                        period_range(after, !same_date)
+                        "{} → {}.", period_range(before, true), period_range(after, !
+                        same_date)
                     ),
                 );
             }
             _ => {}
         }
     }
-    NotificationText::new("Графік оновлено", "Є зміни. Перегляньте розклад.".into())
+    NotificationText::new(
+        "Графік оновлено",
+        "Є зміни. Перегляньте розклад.".into(),
+    )
 }
-pub fn restoration_changed(before: DateTime<Utc>, after: DateTime<Utc>) -> NotificationText {
+pub fn restoration_changed(
+    before: DateTime<Utc>,
+    after: DateTime<Utc>,
+) -> NotificationText {
     let different_date = before.with_timezone(&LOCAL_ZONE).date_naive()
         != after.with_timezone(&LOCAL_ZONE).date_naive();
-    let format_time = |at| {
-        if different_date {
-            dated_time(at)
-        } else {
-            clock(at)
-        }
-    };
+    let format_time = |at| { if different_date { dated_time(at) } else { clock(at) } };
     NotificationText::new(
         "Час відновлення змінено",
         format!(
-            "Було {} → стало {}.",
-            format_time(before),
-            format_time(after)
+            "Було {} → стало {}.", format_time(before), format_time(after)
         ),
     )
 }

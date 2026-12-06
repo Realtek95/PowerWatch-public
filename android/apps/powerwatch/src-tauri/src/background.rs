@@ -1,7 +1,9 @@
 //! OS-neutral commands; platform adapters submit the durable Rust outbox.
 use super::*;
 use chrono::TimeDelta;
-use powerwatch_notifications::{NotificationKind, NotificationPreferences, PlannedNotification};
+use powerwatch_notifications::{
+    NotificationKind, NotificationPreferences, PlannedNotification,
+};
 use powerwatch_storage::{NotificationRecord, PollState};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,13 +50,11 @@ pub fn clear_notification_journal(
 }
 #[tauri::command(async)]
 pub fn open_background_settings(app: tauri::AppHandle) -> Result<(), CommandError> {
-    #[cfg(target_os = "android")]
-    return android::open_background_settings(&app);
+    #[cfg(target_os = "android")] return android::open_background_settings(&app);
 }
 #[tauri::command(async)]
 pub fn open_exact_reminder_settings(app: tauri::AppHandle) -> Result<(), CommandError> {
-    #[cfg(target_os = "android")]
-    return android::open_exact_reminder_settings(&app);
+    #[cfg(target_os = "android")] return android::open_exact_reminder_settings(&app);
 }
 #[tauri::command(async)]
 pub fn get_background_status(
@@ -64,6 +64,10 @@ pub fn get_background_status(
     let allowed = android::notification_state(&app)?;
     let reminder_status = Some(android::reminder_status(&app)?);
     let repository = state.repo()?;
+    let platform_settings: PlatformSettings = repository
+        .store
+        .setting("platform_settings")?
+        .unwrap_or_default();
     Ok(BackgroundStatus {
         notifications_allowed: allowed,
         reminder_status,
@@ -71,10 +75,7 @@ pub fn get_background_status(
         notifications: repository.store.notification_log()?,
         polls: repository.store.poll_states()?,
         platform: "android",
-        platform_settings: repository
-            .store
-            .setting("platform_settings")?
-            .unwrap_or_default(),
+        platform_settings,
         last_error: repository.store.setting("background_error")?,
     })
 }
@@ -90,9 +91,7 @@ pub fn set_notification_preferences(
     }
     let now = state.now()?;
     let mut repository = state.repo()?;
-    repository
-        .store
-        .set_setting("notification_preferences", &preferences)?;
+    repository.store.set_setting("notification_preferences", &preferences)?;
     let session = repository.book.state();
     for saved in &session.addresses {
         let key = address_key(saved);
@@ -100,20 +99,18 @@ pub fn set_notification_preferences(
         prefs.enabled &= saved.notifications_enabled;
         if let Some(snapshot) = repository.store.cached(&key)? {
             let plans = powerwatch_notifications::plan_snapshot(
-                &key,
-                &saved.id,
-                &snapshot,
-                None,
-                now,
-                session.check_interval_minutes,
-                &prefs,
-            )
-            .map_err(|_| CommandError {
-                code: "invalid_data",
-            })?;
-            repository
-                .store
-                .replace_notification_plans(&key, &plans, now)?;
+                    &key,
+                    &saved.id,
+                    &snapshot,
+                    None,
+                    now,
+                    session.check_interval_minutes,
+                    &prefs,
+                )
+                .map_err(|_| CommandError {
+                    code: "invalid_data",
+                })?;
+            repository.store.replace_notification_plans(&key, &plans, now)?;
         }
     }
     repository.store.cancel_invalid_notification_plans(now)?;
@@ -128,10 +125,8 @@ pub fn set_address_options(
 ) -> Result<SessionState, CommandError> {
     let now = state.now()?;
     let mut repository = state.repo()?;
-    let value = repository.update(
-        |book| book.set_address_options(&id, monitoring, notifications),
-        None,
-    )?;
+    let value = repository
+        .update(|book| book.set_address_options(&id, monitoring, notifications), None)?;
     repository.store.cancel_invalid_notification_plans(now)?;
     Ok(value)
 }
@@ -142,10 +137,7 @@ pub fn set_platform_settings(
     state: tauri::State<'_, AppState>,
 ) -> Result<(), CommandError> {
     let _ = app;
-    state
-        .repo()?
-        .store
-        .set_setting("platform_settings", &settings)?;
+    state.repo()?.store.set_setting("platform_settings", &settings)?;
     Ok(())
 }
 #[tauri::command(async)]
@@ -161,28 +153,32 @@ pub fn test_notification(
     let now = state.now()?;
     let mut repository = state.repo()?;
     let session = repository.book.state();
-    let saved = session.addresses.first().ok_or(CommandError {
-        code: "address_not_found",
-    })?;
+    let saved = session
+        .addresses
+        .first()
+        .ok_or(CommandError {
+            code: "address_not_found",
+        })?;
     let prefs = repository.store.notification_preferences()?;
-    repository.store.enqueue_notification(
-        &PlannedNotification {
-            key: format!("test:{}", Utc::now().timestamp_millis()),
-            address_key: address_key(saved),
-            local_address_id: saved.id.clone(),
-            kind: NotificationKind::Test,
-            at: now,
-            expires_at: now + TimeDelta::minutes(2),
-            title: powerwatch_notifications::text::TEST_TITLE.into(),
-            body: powerwatch_notifications::text::TEST.into(),
-            sound: prefs.sound,
-            vibration: prefs.vibration,
-            boundary: None,
-        },
-        now,
-    )?;
+    repository
+        .store
+        .enqueue_notification(
+            &PlannedNotification {
+                key: format!("test:{}", Utc::now().timestamp_millis()),
+                address_key: address_key(saved),
+                local_address_id: saved.id.clone(),
+                kind: NotificationKind::Test,
+                at: now,
+                expires_at: now + TimeDelta::minutes(2),
+                title: powerwatch_notifications::text::TEST_TITLE.into(),
+                body: powerwatch_notifications::text::TEST.into(),
+                sound: prefs.sound,
+                vibration: prefs.vibration,
+                boundary: None,
+            },
+            now,
+        )?;
     drop(repository);
-    #[cfg(target_os = "android")]
-    android::flush_notifications(&app)?;
+    #[cfg(target_os = "android")] android::flush_notifications(&app)?;
     Ok(())
 }

@@ -71,13 +71,17 @@ pub fn tick_with_source(
             }
             saved.monitoring_enabled
                 && (saved.address.provider_id != "manual"
-                    || saved.address.details.as_ref().is_some_and(|details| {
-                        details.queue.is_some()
-                            || details
-                                .selection
-                                .as_ref()
-                                .is_some_and(|s| s.queue.is_some())
-                    }))
+                    || saved
+                        .address
+                        .details
+                        .as_ref()
+                        .is_some_and(|details| {
+                            details.queue.is_some()
+                                || details
+                                    .selection
+                                    .as_ref()
+                                    .is_some_and(|s| s.queue.is_some())
+                        }))
         })
         .map(|saved| {
             let key = address_key(saved);
@@ -133,8 +137,7 @@ pub fn tick_with_source(
             && let Some(state) = store
                 .poll_states()?
                 .iter()
-                .find(|state| state.address_key == key)
-            && state.due_at > now
+                .find(|state| state.address_key == key) && state.due_at > now
         {
             return Ok(TickResult {
                 checked: None,
@@ -148,25 +151,30 @@ pub fn tick_with_source(
         } else {
             source.snapshot_for(&saved.address, now, previous.as_ref())
         };
-        let finished =
-            now + TimeDelta::from_std(started.elapsed()).map_err(|_| StorageError::InvalidTime)?;
+        let finished = now
+            + TimeDelta::from_std(started.elapsed())
+                .map_err(|_| StorageError::InvalidTime)?;
         let latest = store.load_book()?.state();
         if (!latest.monitoring.enabled && manual.is_none())
-            || !latest.addresses.iter().any(|entry| {
-                entry.id == saved.id
-                    && address_key(entry) == key
-                    && (entry.monitoring_enabled || manual.is_some())
-            })
+            || !latest
+                .addresses
+                .iter()
+                .any(|entry| {
+                    entry.id == saved.id && address_key(entry) == key
+                        && (entry.monitoring_enabled || manual.is_some())
+                })
         {
-            store.complete_poll(
-                &key,
-                finished,
-                next_poll_at(finished, latest.check_interval_minutes, 0, false),
-                Some("selection_changed"),
-            )?;
+            store
+                .complete_poll(
+                    &key,
+                    finished,
+                    next_poll_at(finished, latest.check_interval_minutes, 0, false),
+                    Some("selection_changed"),
+                )?;
             return Ok(TickResult {
                 checked: Some(saved.id.clone()),
-                next_delay_seconds: powerwatch_core::monitoring::ADDRESS_PAUSE_SECONDS as u64,
+                next_delay_seconds: powerwatch_core::monitoring::ADDRESS_PAUSE_SECONDS
+                    as u64,
             });
         }
         let error = match fetched {
@@ -174,11 +182,12 @@ pub fn tick_with_source(
                 snapshot.address.label = saved.address.label.clone();
                 let previous = store.cached(&key)?;
                 let mut prefs = store.notification_preferences()?;
-                prefs.enabled &= latest
-                    .addresses
-                    .iter()
-                    .find(|entry| entry.id == saved.id)
-                    .is_some_and(|entry| entry.notifications_enabled);
+                prefs.enabled
+                    &= latest
+                        .addresses
+                        .iter()
+                        .find(|entry| entry.id == saved.id)
+                        .is_some_and(|entry| entry.notifications_enabled);
                 let reference = store.notification_reference(&key)?;
                 let plans = plan_with_reference(
                     &key,
@@ -247,9 +256,11 @@ pub fn next_poll_at(
         match failures {
             0 => 1,
             1 => 3,
-            _ => u32::from(interval)
-                .saturating_mul(2_u32.pow((failures - 2).min(6)))
-                .min(360),
+            _ => {
+                u32::from(interval)
+                    .saturating_mul(2_u32.pow((failures - 2).min(6)))
+                    .min(360)
+            }
         }
     } else {
         u32::from(interval)
@@ -317,9 +328,10 @@ pub fn claim_manual_poll(
     };
     let readiness = (|| {
         let ready = policy.next_allowed_at(now, store.setting("last_poll_finished")?)?;
-        Ok::<_, StorageError>(
-            ready <= now && retry_after_source_pauses(store, &saved.address, now)? <= now,
-        )
+        Ok::<
+            _,
+            StorageError,
+        >(ready <= now && retry_after_source_pauses(store, &saved.address, now)? <= now)
     })();
     match readiness {
         Ok(true) => Ok(Some(lease)),

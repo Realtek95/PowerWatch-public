@@ -2,10 +2,10 @@
 //! inference happens here; a geographic address never proves an outage queue.
 mod install;
 pub use install::{CatalogCompression, CatalogManifest, install};
+use std::path::Path;
 use powerwatch_core::model::CatalogEntry;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 use unicode_normalization::UnicodeNormalization;
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
@@ -23,13 +23,7 @@ pub fn normalize(value: &str) -> String {
     value
         .nfkc()
         .flat_map(char::to_lowercase)
-        .map(|c| {
-            if matches!(c, '’' | 'ʼ' | '`') {
-                '\''
-            } else {
-                c
-            }
-        })
+        .map(|c| { if matches!(c, '’' | 'ʼ' | '`') { '\'' } else { c } })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -69,7 +63,8 @@ impl Catalog {
         connection.execute_batch("PRAGMA query_only=ON; PRAGMA cache_size=-4096;")?;
         if connection.pragma_query_value::<i32, _>(None, "application_id", |r| r.get(0))?
             != 1_347_895_620
-            || connection.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))? != 1
+            || connection
+                .pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))? != 1
         {
             return Err(CatalogError::InvalidPackage);
         }
@@ -96,7 +91,11 @@ impl Catalog {
             [oblast],
         )
     }
-    pub fn communities(&self, oblast: &str, district: Option<&str>) -> Result<Vec<CatalogEntry>> {
+    pub fn communities(
+        &self,
+        oblast: &str,
+        district: Option<&str>,
+    ) -> Result<Vec<CatalogEntry>> {
         self.entries(
             "SELECT c.id,c.name||CASE WHEN ?2 IS NULL AND d.name IS NOT NULL THEN ' · '||d.name||' район' ELSE '' END FROM communities c LEFT JOIN districts d ON d.id=c.district_id WHERE c.oblast_id=?1 AND (?2 IS NULL OR c.district_id=?2) ORDER BY c.norm,c.id",
             params![oblast, district],
@@ -113,17 +112,26 @@ impl Catalog {
             params![oblast, district, community],
         )
     }
-    fn entries(&self, sql: &str, values: impl rusqlite::Params) -> Result<Vec<CatalogEntry>> {
-        Ok(self
-            .connection
-            .prepare(sql)?
-            .query_map(values, |r| {
-                Ok(CatalogEntry {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                })
-            })?
-            .collect::<std::result::Result<_, _>>()?)
+    fn entries(
+        &self,
+        sql: &str,
+        values: impl rusqlite::Params,
+    ) -> Result<Vec<CatalogEntry>> {
+        Ok(
+            self
+                .connection
+                .prepare(sql)?
+                .query_map(
+                    values,
+                    |r| {
+                        Ok(CatalogEntry {
+                            id: r.get(0)?,
+                            name: r.get(1)?,
+                        })
+                    },
+                )?
+                .collect::<std::result::Result<_, _>>()?,
+        )
     }
     pub fn streets(&self, settlement: &str, query: &str) -> Result<Vec<CatalogEntry>> {
         let query = normalize(query);
@@ -145,7 +153,7 @@ impl Catalog {
                     "узв" => "узвіз",
                     _ => word,
                 }
-                .to_owned()
+                    .to_owned()
             })
             .filter(|word| !word.is_empty())
             .collect();
@@ -162,16 +170,26 @@ impl Catalog {
         let mut values = vec![settlement.to_owned()];
         values.extend(tokens);
         let mut statement = self.connection.prepare(&sql)?;
-        Ok(statement
-            .query_map(rusqlite::params_from_iter(values), |r| {
-                Ok(CatalogEntry {
-                    id: self.entry_id("street", r.get(0)?),
-                    name: r.get(1)?,
-                })
-            })?
-            .collect::<std::result::Result<_, _>>()?)
+        Ok(
+            statement
+                .query_map(
+                    rusqlite::params_from_iter(values),
+                    |r| {
+                        Ok(CatalogEntry {
+                            id: self.entry_id("street", r.get(0)?),
+                            name: r.get(1)?,
+                        })
+                    },
+                )?
+                .collect::<std::result::Result<_, _>>()?,
+        )
     }
-    pub fn houses(&self, settlement: &str, street: &str, query: &str) -> Result<Vec<HouseEntry>> {
+    pub fn houses(
+        &self,
+        settlement: &str,
+        street: &str,
+        query: &str,
+    ) -> Result<Vec<HouseEntry>> {
         let street = self.row_id(street, "street")?;
         let query = normalize(query);
         if query.len() > 200 {
@@ -182,23 +200,28 @@ impl Catalog {
             .prepare(
                 "SELECT h.id,h.number,h.building,h.postcode FROM houses h JOIN streets s ON s.id=h.street_id WHERE s.settlement_id=?1 AND s.id=?2 AND substr(h.number_norm,1,length(?3))=?3 ORDER BY length(h.number_norm),h.number_norm,h.building_norm,h.id LIMIT 40",
             )?;
-        Ok(statement
-            .query_map(params![settlement, street, query], |r| {
-                let number: String = r.get(1)?;
-                let building: String = r.get(2)?;
-                Ok(HouseEntry {
-                    id: self.entry_id("house", r.get(0)?),
-                    name: if building.is_empty() {
-                        number.clone()
-                    } else {
-                        format!("{number}, корп. {building}")
+        Ok(
+            statement
+                .query_map(
+                    params![settlement, street, query],
+                    |r| {
+                        let number: String = r.get(1)?;
+                        let building: String = r.get(2)?;
+                        Ok(HouseEntry {
+                            id: self.entry_id("house", r.get(0)?),
+                            name: if building.is_empty() {
+                                number.clone()
+                            } else {
+                                format!("{number}, корп. {building}")
+                            },
+                            number,
+                            building,
+                            postcode: r.get(3)?,
+                        })
                     },
-                    number,
-                    building,
-                    postcode: r.get(3)?,
-                })
-            })?
-            .collect::<std::result::Result<_, _>>()?)
+                )?
+                .collect::<std::result::Result<_, _>>()?,
+        )
     }
     /// Validate every parent and selected display value again at the IPC edge.
     /// This selection has no relationship to an operator's address identifiers.
@@ -257,11 +280,13 @@ impl Catalog {
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
                     .optional()?;
-                if value.as_ref().is_none_or(|(n, b, p)| {
-                    n != input.house.trim()
-                        || b != input.building.trim()
-                        || p != &selection.postcode
-                }) {
+                if value
+                    .as_ref()
+                    .is_none_or(|(n, b, p)| {
+                        n != input.house.trim() || b != input.building.trim()
+                            || p != &selection.postcode
+                    })
+                {
                     return Err(CatalogError::InvalidSelection);
                 }
             } else if selection.postcode.is_some() {

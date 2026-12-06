@@ -1,8 +1,8 @@
 //! Territory, operator and source identities are independent of a particular
 //! provider. Manual text never becomes evidence of an external source match.
-use crate::{CoreError, model::ScheduleState};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use crate::{CoreError, model::ScheduleState};
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Oblast {
@@ -72,7 +72,11 @@ pub struct AddressInput {
 }
 impl AddressInput {
     pub fn normalized(&self) -> Result<Self, CoreError> {
-        fn field(value: &str, required: bool, limit: usize) -> Result<String, CoreError> {
+        fn field(
+            value: &str,
+            required: bool,
+            limit: usize,
+        ) -> Result<String, CoreError> {
             if value.chars().any(char::is_control) || value.chars().count() > limit {
                 return Err(CoreError::InvalidAddress);
             }
@@ -135,11 +139,8 @@ impl AddressDetails {
     pub fn is_confirmed(&self) -> bool {
         match (&self.operator, &self.binding) {
             (Some(operator), Some(binding)) => {
-                self.queue
-                    .as_ref()
-                    .is_none_or(|queue| queue.operator_id == operator.id)
-                    && !operator.id.is_empty()
-                    && !binding.provider_id.is_empty()
+                self.queue.as_ref().is_none_or(|queue| queue.operator_id == operator.id)
+                    && !operator.id.is_empty() && !binding.provider_id.is_empty()
                     && !binding.source_id.is_empty()
             }
             _ => false,
@@ -190,10 +191,7 @@ pub enum EventKind {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum SourceScope {
-    Address {
-        operator_id: String,
-        source_id: String,
-    },
+    Address { operator_id: String, source_id: String },
     Queue(Queue),
     Settlement(String),
     Oblast(String),
@@ -223,10 +221,8 @@ impl SourceEvidence {
     pub fn usable_at(&self, now: DateTime<Utc>, max_age: chrono::TimeDelta) -> bool {
         let origin = self.published_at.unwrap_or(self.checked_at);
         self.status == EvidenceStatus::Verified
-            && self.provider.kind != ProviderKind::Synthetic
-            && origin <= self.checked_at
-            && self.checked_at <= now
-            && now - origin <= max_age
+            && self.provider.kind != ProviderKind::Synthetic && origin <= self.checked_at
+            && self.checked_at <= now && now - origin <= max_age
             && self.valid_until.is_none_or(|end| now < end)
     }
 }
