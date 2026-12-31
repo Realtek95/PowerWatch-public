@@ -6,6 +6,22 @@ use crate::{
 use chrono::{DateTime, Utc};
 use powerwatch_core::grid::Queue;
 use serde::{Deserialize, Serialize};
+fn canonical_input(
+    details: &powerwatch_core::grid::AddressDetails,
+) -> powerwatch_core::grid::AddressInput {
+    let mut input = details.original.clone();
+    if let Some(catalog) = &details.catalog && catalog.provider_id == "dtek-dnem"
+        && let Some(encoded) = catalog.street_id.strip_prefix("dtek:")
+        && let Ok([city, street]) = serde_json::from_str::<[String; 2]>(encoded)
+        && super::address::city_name(&city)
+            == super::address::city_name(&input.settlement)
+        && super::address::same_street(&street, &input.street)
+        && catalog.house_id.trim().to_lowercase() == input.house.trim().to_lowercase()
+    {
+        input.street = street;
+    }
+    input
+}
 pub struct LiveService {
     pub(crate) http: HttpClient,
     direct: super::dtek::Dtek,
@@ -31,6 +47,15 @@ pub trait SourceReporter: Send + Sync {
 }
 pub struct LiveScheduleSource;
 impl crate::SnapshotSource for LiveScheduleSource {
+    fn snapshots_for(
+        &self,
+        address: &powerwatch_core::model::Address,
+        now: DateTime<Utc>,
+        previous: &[powerwatch_core::model::ScheduleSnapshot],
+        manual: bool,
+    ) -> crate::ProviderResult<Vec<powerwatch_core::model::ScheduleSnapshot>> {
+        LiveService::shared()?.connection_snapshots(address, now, previous, manual)
+    }
     fn snapshot_for(
         &self,
         address: &powerwatch_core::model::Address,
@@ -99,6 +124,34 @@ impl LiveService {
             super::address::houses(&self.http, operator, settlement, street, query, now)
         }
     }
+    /// Map a geographic/manual street to one exact operator street before
+    /// requesting house numbers. Geographic row IDs never cross this boundary.
+    pub fn address_house_candidates(
+        &self,
+        operator: &str,
+        settlement: &str,
+        street: &str,
+        query: &str,
+        now: DateTime<Utc>,
+    ) -> Result<
+        (
+            powerwatch_core::model::CatalogEntry,
+            Vec<powerwatch_core::model::CatalogEntry>,
+        ),
+        FetchError,
+    > {
+        let matches: Vec<_> = self
+            .address_streets(operator, settlement, street, now)?
+            .into_iter()
+            .filter(|entry| super::address::same_street(&entry.name, street))
+            .collect();
+        let [matched] = matches.as_slice() else {
+            return Err(FetchError::InvalidData);
+        };
+        let houses = self
+            .address_houses(operator, settlement, &matched.id, query, Utc::now())?;
+        Ok((matched.clone(), houses))
+    }
     pub fn confirm_address(
         &self,
         operator: &str,
@@ -145,6 +198,7 @@ impl LiveService {
     ) -> Result<super::address::Confirmation, FetchError> {
         let report = self.direct.lookup(&self.http, operator, settlement, input, now)?;
         Ok(super::address::Confirmation {
+            connections: report.connections,
             operator: registry::find(operator)
                 .ok_or(FetchError::InvalidData)?
                 .operator
@@ -185,6 +239,74 @@ impl LiveService {
         self.direct.revalidate_observations()?;
         self.snapshot_with_previous(address, now, previous)
     }
+    pub fn connection_snapshots(
+        &self,
+        address: &powerwatch_core::model::Address,
+        now: DateTime<Utc>,
+        previous: &[powerwatch_core::model::ScheduleSnapshot],
+        manual: bool,
+    ) -> crate::ProviderResult<Vec<powerwatch_core::model::ScheduleSnapshot>> {
+        if manual {
+            self.http.revalidate_forecasts()?;
+            self.direct.revalidate_observations()?;
+        }
+        let primary = self
+            .snapshot_with_previous(
+                address,
+                now,
+                previous.iter().find(|s| s.address.queue == address.queue),
+            );
+        let connections = primary
+            .as_ref()
+            .ok()
+            .and_then(|s| s.address_check.as_ref())
+            .map(|check| check.connections.clone())
+            .filter(|queues| !queues.is_empty())
+            .or_else(|| address.details.as_ref().map(|d| d.connections.clone()))
+            .unwrap_or_default();
+        let base = address
+            .details
+            .as_ref()
+            .and_then(|d| d.base_connection.clone())
+            .or_else(|| address.queue.clone());
+        let mut snapshots: Vec<_> = primary.as_ref().ok().cloned().into_iter().collect();
+        for queue in &connections {
+            if address.queue.as_deref() == Some(&queue.code) {
+                continue;
+            }
+            let mut other = address.clone();
+            other.queue = Some(queue.code.clone());
+            if let Some(details) = &mut other.details {
+                details.queue = Some(queue.clone());
+                details.connections = connections.clone();
+                details.base_connection = base.clone();
+                if let Some(choice) = &mut details.selection {
+                    choice.queue = Some(queue.clone());
+                }
+            }
+            if let Ok(snapshot) = self
+                .snapshot_with_previous(
+                    &other,
+                    now,
+                    previous.iter().find(|s| s.address.queue == other.queue),
+                )
+            {
+                snapshots.push(snapshot);
+            }
+        }
+        if connections.len() > 1 {
+            for snapshot in &mut snapshots {
+                if let Some(details) = &mut snapshot.address.details {
+                    details.connections = connections.clone();
+                    details.base_connection = base.clone();
+                }
+            }
+        }
+        if snapshots.is_empty() {
+            return Err(primary.err().unwrap_or(crate::ProviderError::Unavailable));
+        }
+        Ok(snapshots)
+    }
     pub fn snapshot_with_previous(
         &self,
         address: &powerwatch_core::model::Address,
@@ -208,15 +330,10 @@ impl LiveService {
             .filter(|settlement| super::dtek::supports(&queue.operator_id, settlement))
             .filter(|_| details.original.building.trim().is_empty())
             .map(|settlement| {
+                let input = canonical_input(details);
                 let result = self
                     .direct
-                    .lookup(
-                        &self.http,
-                        &queue.operator_id,
-                        settlement,
-                        &details.original,
-                        now,
-                    );
+                    .lookup(&self.http, &queue.operator_id, settlement, &input, now);
                 self.report_address(queue, &result, Utc::now())?;
                 if details.queue.is_some()
                     && matches!(& result, Err(FetchError::ComplexConnection))
@@ -229,12 +346,20 @@ impl LiveService {
                 >(
                     result
                         .ok()
-                        .map(|report| powerwatch_core::grid::AddressCheck {
-                            binding: report.binding,
-                            catalog: report.catalog,
-                            evidence: report.evidence,
-                            event: report.event,
-                            queue: report.queue,
+                        .map(|mut report| {
+                            if report.connections.len() > 1
+                                && report.connections.contains(queue)
+                            {
+                                report.queue = Some(queue.clone());
+                            }
+                            powerwatch_core::grid::AddressCheck {
+                                connections: report.connections,
+                                binding: report.binding,
+                                catalog: report.catalog,
+                                evidence: report.evidence,
+                                event: report.event,
+                                queue: report.queue,
+                            }
                         }),
                 )
             })
@@ -242,7 +367,9 @@ impl LiveService {
             .flatten();
         let direct = direct
             .or_else(|| retained_address_check(previous, address, queue, now));
-        let effective_queue = if details.queue.is_some() {
+        let effective_queue = if details.queue.is_some()
+            && details.base_connection.is_none()
+        {
             direct
                 .as_ref()
                 .and_then(|report| report.queue.clone())
@@ -426,7 +553,12 @@ impl LiveService {
         }
         let emergency = plan_suspensions.iter().any(|notice| notice.date == today);
         let mut observed_address = address.clone();
-        if address.details.as_ref().is_some_and(|details| details.queue.is_some())
+        if address
+            .details
+            .as_ref()
+            .is_some_and(|details| {
+                details.queue.is_some() && details.base_connection.is_none()
+            })
             && let Some(report) = direct.as_ref().filter(|report| report.queue.is_some())
         {
             observed_address.queue = report

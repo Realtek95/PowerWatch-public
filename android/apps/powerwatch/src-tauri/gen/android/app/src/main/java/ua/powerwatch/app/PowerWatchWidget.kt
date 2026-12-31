@@ -19,9 +19,14 @@ import androidx.core.os.BundleCompat
 
 open class PowerWatchWidget: AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) { refresh(context) }
+    override fun onDisabled(context: Context) { refresh(context) }
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) { refresh(context) }
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context,intent)
+        if (intent.action == WidgetClock.ACTION) {
+            WidgetClock.receive(this, context, intent.action)
+            return
+        }
         if(intent.action==REFRESH) {
             val pending=goAsync()
             Executors.newSingleThreadExecutor().apply { execute {
@@ -69,18 +74,24 @@ open class PowerWatchWidget: AppWidgetProvider() {
             val landscapeHeight=options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,height).coerceIn(40,400)
             return RemoteViews(render(context,value,landscapeWidth,landscapeHeight,kind),render(context,value,width,height,kind))
         }
-        @Synchronized fun updateAll(context: Context, force: Boolean = false) {
+        @Synchronized fun updateAll(context: Context, force: Boolean = false, clockOnly: Boolean = false) {
             val manager=AppWidgetManager.getInstance(context)
             val providers=listOf(PowerWatchWidget::class.java,PowerWatchMediumWidget::class.java,PowerWatchSmallWidget::class.java,PowerWatchChartWidget::class.java)
-            val ids=providers.flatMap{manager.getAppWidgetIds(ComponentName(context,it)).toList()}
-            if(ids.isEmpty())return
+            val ids = providers.associateWith { manager.getAppWidgetIds(ComponentName(context,it)) }
+            val charts = ids.getValue(PowerWatchWidget::class.java) + ids.getValue(PowerWatchChartWidget::class.java)
+            WidgetClock.sync(context, charts.isNotEmpty())
+            val installed = ids.values.flatMap { it.asList() }
+            lastProjection.keys.retainAll(installed.toSet())
+            if (clockOnly && (charts.isEmpty() || !WidgetClock.interactive(context))) return
+            val targets = if (clockOnly) charts.asList() else installed
+            if(targets.isEmpty())return
             val value=BackgroundBridge.call(context,"widget") as? JSONObject
             val stable=value?.let{JSONObject(it.toString())}
             stable?.remove("ageSeconds")
             val bands=stable?.optJSONArray("bands")
             if(bands!=null)for(i in 0 until bands.length())bands.getJSONObject(i).remove("nowPosition")
             val fingerprint=stable?.toString()?:"empty"
-            for(id in ids){
+            for(id in targets){
                 if(!force&&lastProjection[id]==fingerprint)continue
                 val options=manager.getAppWidgetOptions(id)
                 val provider=manager.getAppWidgetInfo(id)?.provider?.className?:""

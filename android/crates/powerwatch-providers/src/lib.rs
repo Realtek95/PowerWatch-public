@@ -15,6 +15,22 @@ use thiserror::Error;
 pub type ProviderResult<T> = Result<T, ProviderError>;
 /// Shared executor boundary; fixtures implement it only in private test support.
 pub trait SnapshotSource: Send + Sync {
+    /// One serialized check may project several connections from a shared payload.
+    fn snapshots_for(
+        &self,
+        address: &Address,
+        now: DateTime<Utc>,
+        previous: &[ScheduleSnapshot],
+        manual: bool,
+    ) -> ProviderResult<Vec<ScheduleSnapshot>> {
+        let old = previous.iter().find(|s| s.address.queue == address.queue);
+        let snapshot = if manual {
+            self.refresh_for(address, now, old)
+        } else {
+            self.snapshot_for(address, now, old)
+        }?;
+        Ok(vec![snapshot])
+    }
     fn snapshot_for(
         &self,
         address: &Address,

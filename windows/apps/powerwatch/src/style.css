@@ -39,7 +39,6 @@
 }
 body {
   margin: 0;
-  min-width: 320px;
 }
 button,
 select {
@@ -484,6 +483,34 @@ h2 > .icon {
   gap: 16px;
   margin: 4px 0 28px;
 }
+.connection-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 18px;
+}
+.connection-tab {
+  flex: 1 1 110px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+.connection-tab[aria-pressed="true"] {
+  border-color: var(--green);
+  background: var(--green-soft);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.connection-tab small {
+  color: var(--muted);
+  white-space: pre;
+}
 .day-bands::before {
   content: "";
   position: absolute;
@@ -753,18 +780,25 @@ h2 > .icon {
 .stacked-periods .period-callout {
   border-radius: 0.8rem;
 }
+/* WebView 69 supports gap in grids but ignores it in flex containers. */
 .legend {
+  --legend-spacing: 19px;
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 19px;
   border-top: 1px solid var(--border);
-  padding-top: 15px;
+  padding-top: 3px;
 }
 .legend > span {
   display: inline-flex;
-  gap: 8px;
+  margin-top: 12px;
   align-items: center;
   font-size: 0.75rem;
+}
+.legend > span:not(:last-child) {
+  margin-right: var(--legend-spacing);
+}
+.legend .swatch {
+  margin-right: 8px;
 }
 .swatch {
   width: 27px;
@@ -1468,12 +1502,14 @@ dialog::backdrop {
     right: calc(100% + 10px);
   }
   .legend {
-    gap: 10px 14px;
-    padding-top: 13px;
+    --legend-spacing: 14px;
   }
   .legend > span {
     font-size: 0.625rem;
-    gap: 5px;
+    margin-top: 10px;
+  }
+  .legend .swatch {
+    margin-right: 5px;
   }
   .swatch {
     width: 23px;
@@ -2029,6 +2065,13 @@ dialog::backdrop {
   margin: 4px;
   font-size: 0.8125rem;
 }
+.address-form .detect-group-button {
+  width: 100%;
+  margin: 12px 0 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--green);
+  font-weight: 600;
+}
 .address-form > .primary-button,
 #onboarding-preferences > .primary-button {
   margin-top: 24px;
@@ -2533,24 +2576,71 @@ dialog::backdrop {
     padding: 15px;
   }
 }
+.status-card > :last-child {
+  min-width: 0;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 440px) {
+  .bottom-nav {
+    grid-template-columns: 1fr 1fr 1fr 1.25fr 1.55fr;
+    padding-left: 2px;
+    padding-right: 2px;
+  }
+  .bottom-nav button {
+    padding-left: 0;
+    padding-right: 0;
+    font-size: 2.9vw;
+    font-size: min(0.625rem, 2.9vw);
+  }
+}
 @media (max-width: 350px) {
+  .schedule-card {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .period-bracket {
+    width: 8px;
+  }
+  .period-callout {
+    left: 8px;
+    padding-left: 2px;
+    padding-right: 2px;
+    gap: 1px;
+  }
   .app-header {
-    gap: 8px;
-    padding-left: 12px;
-    padding-right: 12px;
+    padding-left: 8px;
+    padding-right: 8px;
+    gap: 4px;
+  }
+  .brand h1 {
+    font-size: 16px;
   }
   .brand-icon {
     width: 32px;
     height: 32px;
-  }
-  .brand h1 {
-    font-size: 1.05rem;
+    margin-right: 5px;
   }
   .brand p {
     display: none;
   }
   .header-actions .icon-button {
     width: 32px;
+  }
+  .header-actions .icon-button + .icon-button {
+    margin-left: 2px;
+  }
+  .status-card {
+    padding: 14px;
+    gap: 10px;
+  }
+  .status-card h2 {
+    font-size: 18px;
+    font-size: min(1.125rem, 5.75vw);
+  }
+  .status-icon {
+    width: 40px;
+    height: 40px;
   }
 }
 
@@ -2600,14 +2690,14 @@ dialog::backdrop {
 }
 
 .current-changes {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 1rem;
   border-color: var(--border);
   border-left: 3px solid var(--green);
 }
 .current-changes-icon {
-  flex-shrink: 0;
   display: grid;
   place-items: center;
   width: 2.6rem;
@@ -2615,10 +2705,6 @@ dialog::backdrop {
   border-radius: 12px;
   color: var(--green);
   background: var(--subtle);
-}
-.current-changes-body {
-  flex: 1;
-  min-width: 0;
 }
 .current-changes h2 {
   font-size: 1rem;
@@ -2639,19 +2725,18 @@ dialog::backdrop {
 .current-changes > button {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  flex-shrink: 0;
+}
+.current-changes > button .icon {
+  margin-left: 0.4rem;
 }
 @media (max-width: 480px) {
   .current-changes {
-    flex-wrap: wrap;
-    align-items: flex-start;
-  }
-  .current-changes-body {
-    flex-basis: calc(100% - 4rem);
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
   }
   .current-changes > button {
-    margin-left: auto;
+    grid-column: 1 / -1;
+    justify-self: end;
   }
 }
 

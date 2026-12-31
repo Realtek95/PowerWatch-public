@@ -142,6 +142,8 @@ export interface ManualAddressSelection {
 }
 export interface Address {
   details?: {
+    connections?: { operatorId: string; code: string }[];
+    baseConnection?: string | null;
     geographic?: GeographicSelection | null;
     selection: {
       operator: CatalogEntry;
@@ -176,6 +178,7 @@ export interface GeographicSelection {
   postcode: string | null;
 }
 export interface CountryEntry extends CatalogEntry {
+  sourceStreetId?: string;
   number?: string | null;
   building?: string | null;
   postcode?: string | null;

@@ -4,19 +4,27 @@ import {
   formatDate,
   formatMoment,
   formatDuration,
-  formatRange,
-  formatTime,
 } from "../format";
-import type { ArchiveView, ChangeRecord, Dashboard } from "../types";
+import type { Address, ArchiveView, ChangeRecord, Dashboard } from "../types";
 import { selectControl, dateControl } from "./controls";
 import { icon } from "../icons";
+import { changeLines, touchesDay } from "./change-details";
+
+function lineLabel(address: Address): string {
+  const connections = address.details?.connections ?? [];
+  if (connections.length < 2) return "";
+  const index = connections.findIndex((q) => q.code === address.queue);
+  return index < 0
+    ? ` · ${uk.queue} ${address.queue}`
+    : ` · ${uk.connection} ${index + 1} (${address.queue})`;
+}
 
 export function archiveSelector(view: ArchiveView): string {
   return `<div class="filter-field"><label class="field-label" for="history-address">${uk.archiveAddress}</label>${selectControl(
     "history-address",
     view.addresses.map((entry) => ({
       value: entry.key,
-      label: `${entry.address.label} · ${entry.address.street}, ${entry.address.house}${entry.retired ? ` · ${uk.retiredAddress}` : ""}`,
+      label: `${entry.address.label} · ${entry.address.street}, ${entry.address.house}${lineLabel(entry.address)}${entry.retired ? ` · ${uk.retiredAddress}` : ""}`,
     })),
     view.selectedKey ?? "",
   )}</div>`;
@@ -41,47 +49,11 @@ export function statisticsMarkup(view: ArchiveView | null): string {
 }
 /** Show the changed boundary immediately; snapshots remain available below. */
 export function changePreview(record: ChangeRecord): string {
-  const pair = (before: string, after: string) =>
-    `${uk.before} ${before} → ${uk.after.toLocaleLowerCase("uk-UA")} ${after}`;
-  const at = (value: string, other: string) =>
-    formatMoment(value).slice(0, 10) === formatMoment(other).slice(0, 10)
-      ? formatTime(value)
-      : formatMoment(value);
-  const lines = record.changes.map((change) => {
-    if (change.before && change.after) {
-      const before = change.before,
-        after = change.after;
-      if (before.end === after.end)
-        return pair(
-          at(before.start, after.start),
-          at(after.start, before.start),
-        );
-      if (before.start === after.start)
-        return pair(at(before.end, after.end), at(after.end, before.end));
-      const differentDate =
-        formatMoment(before.start).slice(0, 10) !==
-        formatMoment(after.start).slice(0, 10);
-      return pair(
-        `${differentDate ? formatMoment(before.start).slice(0, 10) + ", " : ""}${formatRange(before)}`,
-        `${differentDate ? formatMoment(after.start).slice(0, 10) + ", " : ""}${formatRange(after)}`,
-      );
-    }
-    if (
-      change.kind === "expected_restoration" &&
-      record.before.expectedRestoration &&
-      record.after.expectedRestoration
-    )
-      return pair(
-        at(record.before.expectedRestoration, record.after.expectedRestoration),
-        at(record.after.expectedRestoration, record.before.expectedRestoration),
-      );
-    if (change.kind === "queue")
-      return pair(
-        record.before.address.queue ?? "—",
-        record.after.address.queue ?? "—",
-      );
-    return `${uk.changeKinds[change.kind]}${change.before ? ` · ${formatRange(change.before)}` : ""}${change.after ? ` · ${formatRange(change.after)}` : ""}`;
-  });
+  const lines = changeLines(record).map((line) =>
+    typeof line === "string"
+      ? line
+      : `${uk.before} ${line.before} → ${uk.after.toLocaleLowerCase("uk-UA")} ${line.after}`,
+  );
   return [...new Set(lines)].map((line) => `<p>${html(line)}</p>`).join("");
 }
 
@@ -96,15 +68,6 @@ export function changesMarkup(
   );
   return `<section class="card"><h2>${uk.changesTitle}</h2>${archiveSelector(view)}<div class="filter-field"><label class="field-label" for="change-date">${uk.filterDate}</label>${dateControl(filterDate, view.changes[0]?.detectedDate ?? view.days[0]?.date ?? new Date().toISOString().slice(0, 10))}</div>${records.length ? records.map((record) => `<article class="change-row"><p>${uk.detectedAt}: ${formatMoment(record.detectedAt)}${record.publishedAt ? ` · ${uk.published}: ${formatMoment(record.publishedAt)}` : ""}</p><div class="change-preview">${changePreview(record)}</div><button class="text-button" data-change="${record.id}">${uk.details}</button></article>`).join("") : `<p class="empty-content">${uk.changesEmpty}</p>`}</section>`;
 }
-export function changeDetails(record: ChangeRecord): string {
-  const snapshot = (label: string, value: ChangeRecord["before"]) =>
-    `<h3>${label}</h3><p>${html(value.address.queue ?? uk.queueUnknown)} · ${html(value.sourceStatus === "reported_available" ? uk.sourceReportedRestored : value.sourceStatus === "reported_unavailable" ? uk.sourceReportedOutage : uk.sourceUnknown)}</p>${(value.queueDays ?? value.days).map((day) => `<h4>${formatDate(day.date)}</h4><ul>${day.intervals.map((item) => `<li>${formatRange(item)} · ${uk.states[item.state]}</li>`).join("")}</ul>`).join("")}`;
-  return (
-    `<div class="change-preview">${changePreview(record)}</div>` +
-    snapshot(uk.before, record.before) +
-    snapshot(uk.after, record.after)
-  );
-}
 
 /** Keep the current-address summary separate from the archive navigation. */
 export function currentChangesMarkup(
@@ -116,21 +79,8 @@ export function currentChangesMarkup(
   );
   if (selected?.address.id !== dashboard.snapshot.address.id) return "";
   const day = dashboard.selectedDay;
-  const relevant = (change: ChangeRecord["changes"][number]) => {
-    const periods = [change.before, change.after].filter(
-      (part) => part !== null,
-    );
-    return (
-      periods.length === 0 ||
-      periods.some((part) =>
-        day.intervals.some(
-          (interval) =>
-            Date.parse(part.end) > Date.parse(interval.start) &&
-            Date.parse(part.start) < Date.parse(interval.end),
-        ),
-      )
-    );
-  };
+  const relevant = (change: ChangeRecord["changes"][number]) =>
+    touchesDay(change, day);
   const original = view?.changes.find(
     (item) =>
       (item.after.queueDays ?? item.after.days).some(

@@ -55,6 +55,8 @@ pub struct Provider {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AddressCheck {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<Queue>,
     pub binding: ProviderAddressId,
     pub catalog: AddressCatalogSelection,
     pub evidence: SourceEvidence,
@@ -108,6 +110,12 @@ pub struct ProviderAddressId {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AddressDetails {
+    /// Available operator queues; order is presentation only, never a line ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<Queue>,
+    /// First selected connection retains the pre-existing storage identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_connection: Option<String>,
     /// Geographic reference only; never used as an operator address binding.
     pub geographic: Option<GeographicAddressSelection>,
     pub catalog: Option<AddressCatalogSelection>,
@@ -124,6 +132,8 @@ pub struct AddressDetails {
 impl AddressDetails {
     pub fn unresolved(input: AddressInput) -> Result<Self, CoreError> {
         Ok(Self {
+            connections: Vec::new(),
+            base_connection: None,
             geographic: None,
             catalog: None,
             selection: None,
@@ -175,6 +185,7 @@ pub struct GeographicAddressSelection {
 /// from an IPC request as if user input were source evidence.
 #[derive(Clone, Debug)]
 pub struct AddressVerification {
+    pub connections: Vec<Queue>,
     pub operator: GridOperator,
     pub binding: ProviderAddressId,
     pub catalog: AddressCatalogSelection,

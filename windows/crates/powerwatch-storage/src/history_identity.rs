@@ -6,6 +6,20 @@ use rusqlite::OptionalExtension;
 fn same_place(left: &Address, right: &Address) -> bool {
     match (&left.details, &right.details) {
         (Some(left), Some(right)) => {
+            if left.base_connection.is_some() || right.base_connection.is_some() {
+                let line = |details: &powerwatch_core::grid::AddressDetails| {
+                    details
+                        .queue
+                        .as_ref()
+                        .or_else(|| {
+                            details.selection.as_ref().and_then(|s| s.queue.as_ref())
+                        })
+                        .map(|q| q.code.clone())
+                };
+                if line(left) != line(right) {
+                    return false;
+                }
+            }
             if left.normalized != right.normalized
                 || left.settlement_katottg != right.settlement_katottg
                 || left.oblast.as_ref().map(|o| &o.id)
@@ -75,15 +89,33 @@ impl Store {
         Ok(result)
     }
     pub(crate) fn current_history_key(&self, key: &str) -> Result<Option<String>> {
-        Ok(
-            self
-                .conn
-                .query_row(
-                    "SELECT key FROM addresses WHERE retired=0 AND local_id=(SELECT local_id FROM addresses WHERE key=?1)",
-                    [key],
-                    |row| row.get(0),
-                )
-                .optional()?,
-        )
+        let selected: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT address_json FROM addresses WHERE key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let selected: Address = decode(&selected)?;
+        let rows = self
+            .conn
+            .prepare(
+                "SELECT key,address_json FROM addresses WHERE retired=0 AND local_id=(SELECT local_id FROM addresses WHERE key=?1)",
+            )?
+            .query_map(
+                [key],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (key, json) in rows {
+            if same_place(&selected, &decode(&json)?) {
+                return Ok(Some(key));
+            }
+        }
+        Ok(None)
     }
 }

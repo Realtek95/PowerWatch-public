@@ -181,7 +181,7 @@ object WidgetCanvas {
             val timelineTop = y(if(compact)17f else 36f)
             WidgetTimeline.draw(context, canvas, value?.optJSONArray("bands"),
                 chartX + 8f, timelineTop, chartW - 16f, height - timelineTop - 10f,
-                dark, fontScale, stale, value?.optString("displayTime") ?: "", compact)
+                dark, fontScale, value?.optString("displayTime") ?: "", compact)
         }
 
         private fun centeredText(value:String,x:Float,y:Float,w:Float,h:Float,size:Float,color:Int) {

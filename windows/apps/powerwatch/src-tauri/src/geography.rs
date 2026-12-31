@@ -111,6 +111,8 @@ pub struct CountryEntry {
     number: Option<String>,
     building: Option<String>,
     postcode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_street_id: Option<String>,
 }
 impl From<powerwatch_core::model::CatalogEntry> for CountryEntry {
     fn from(e: powerwatch_core::model::CatalogEntry) -> Self {
@@ -120,6 +122,7 @@ impl From<powerwatch_core::model::CatalogEntry> for CountryEntry {
             number: None,
             building: None,
             postcode: None,
+            source_street_id: None,
         }
     }
 }
@@ -129,9 +132,10 @@ pub async fn get_country_catalog(
     state: tauri::State<'_, AppState>,
 ) -> Result<CountryResult, CommandError> {
     let directory = state.catalog_directory.clone();
+    let store_path = state.repo()?.store.path();
     tauri::async_runtime::spawn_blocking(move || {
             let catalog = open(&directory, &request.oblast_id)?;
-            let items = match request.kind {
+            let mut items: Vec<CountryEntry> = match request.kind {
                 CatalogKind::District => {
                     catalog
                         .districts(&request.oblast_id)?
@@ -172,7 +176,10 @@ pub async fn get_country_catalog(
                         .map(Into::into)
                         .collect()
                 }
-                CatalogKind::House => {
+                CatalogKind::House if request
+                    .street_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("geo:")) => {
                     catalog
                         .houses(
                             request
@@ -196,10 +203,70 @@ pub async fn get_country_catalog(
                             number: Some(e.number),
                             building: Some(e.building),
                             postcode: e.postcode,
+                            source_street_id: None,
                         })
                         .collect()
                 }
+                CatalogKind::House => Vec::new(),
             };
+            if let (Some(path), Some(settlement)) = (
+                store_path,
+                request.settlement_id.as_deref(),
+            ) {
+                let store = powerwatch_storage::Store::open(path)?;
+                let local = match request.kind {
+                    CatalogKind::Street => {
+                        store
+                            .local_streets(
+                                &request.oblast_id,
+                                settlement,
+                                &request.query,
+                            )?
+                    }
+                    CatalogKind::House => {
+                        let street = request
+                            .street_id
+                            .as_deref()
+                            .ok_or(CommandError {
+                                code: "invalid_selection",
+                            })?;
+                        if street.starts_with("geo:") {
+                            match catalog.street_name(settlement, street)? {
+                                Some(name) => {
+                                    store
+                                        .local_houses_by_name(settlement, &name, &request.query)?
+                                }
+                                None => Vec::new(),
+                            }
+                        } else {
+                            store.local_houses(settlement, street, &request.query)?
+                        }
+                    }
+                    _ => Vec::new(),
+                };
+                for entry in local {
+                    if !items
+                        .iter()
+                        .any(|old| {
+                            old.name.trim().to_lowercase()
+                                == entry.name.trim().to_lowercase()
+                        })
+                    {
+                        let mut converted: CountryEntry = entry.into();
+                        if matches!(request.kind, CatalogKind::House)
+                            && let Some(street) = request
+                                .street_id
+                                .as_deref()
+                                .filter(|s| s.starts_with("geo:"))
+                            && let Some(name) = catalog.street_name(settlement, street)?
+                        {
+                            converted.source_street_id = store
+                                .local_house_street(settlement, &name, &converted.id)?;
+                        }
+                        items.push(converted);
+                    }
+                }
+            }
             Ok(CountryResult {
                 version: catalog.version().into(),
                 items,

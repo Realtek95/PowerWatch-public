@@ -1,8 +1,10 @@
 //! Local, source-partitioned SQLite repository. All writes use transactions;
 //! normalized data is validated before replacing a trusted snapshot.
 mod archive;
+mod connections;
 mod history_identity;
 mod http_policy;
+mod local_catalog;
 mod maintenance;
 mod notifications;
 use chrono::{DateTime, Utc};
@@ -36,10 +38,22 @@ pub struct Store {
     pub(crate) conn: Connection,
 }
 pub fn address_key(saved: &SavedAddress) -> String {
-    format!(
+    let base = format!(
         "{}:{}{}:{}{}:{}", saved.id.len(), saved.id, saved.address.provider_id.len(),
         saved.address.provider_id, saved.address.id.len(), saved.address.id
-    )
+    );
+    match saved
+        .address
+        .details
+        .as_ref()
+        .and_then(|d| d.base_connection.as_deref())
+        .zip(saved.address.queue.as_deref())
+    {
+        Some((first, selected)) if first != selected => {
+            format!("{base}:line:{}:{selected}", selected.len())
+        }
+        _ => base,
+    }
 }
 pub(crate) fn encode<T: Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?)
@@ -73,7 +87,11 @@ impl Store {
             }
             1 => tx.execute_batch(include_str!("notifications-v2.sql"))?,
             2 => {}
+            3 => {}
             _ => return Err(StorageError::Schema),
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("local-catalog-v3.sql"))?;
         }
         tx.commit()?;
         Ok(Self { conn })
@@ -304,6 +322,7 @@ impl Store {
         book.confirm_address(
                 &id,
                 powerwatch_core::grid::AddressVerification {
+                    connections: check.connections.clone(),
                     operator: operator.clone(),
                     binding: check.binding.clone(),
                     catalog: check.catalog.clone(),

@@ -223,6 +223,19 @@ impl Catalog {
                 .collect::<std::result::Result<_, _>>()?,
         )
     }
+    pub fn street_name(&self, settlement: &str, street: &str) -> Result<Option<String>> {
+        let street = self.row_id(street, "street")?;
+        Ok(
+            self
+                .connection
+                .query_row(
+                    "SELECT name FROM streets WHERE settlement_id=?1 AND id=?2",
+                    params![settlement, street],
+                    |row| row.get(0),
+                )
+                .optional()?,
+        )
+    }
     /// Validate every parent and selected display value again at the IPC edge.
     /// This selection has no relationship to an operator's address identifiers.
     pub fn validate(

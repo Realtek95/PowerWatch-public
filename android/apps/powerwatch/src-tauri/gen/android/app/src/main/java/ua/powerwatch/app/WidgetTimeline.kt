@@ -19,14 +19,14 @@ internal object WidgetTimeline {
     private data class Period(val top: Float, val height: Float, val state: String, val label: String)
 
     fun draw(context: Context, canvas: Canvas, bands: JSONArray?, x: Float, top: Float,
-             width: Float, height: Float, dark: Boolean, fontScale: Float, stale: Boolean, currentTime: String, compact: Boolean = false) {
+             width: Float, height: Float, dark: Boolean, fontScale: Float, currentTime: String, compact: Boolean = false) {
         if (height < 8f || width < 30f) return
         val painter = Renderer(context, canvas, dark, fontScale)
         val columnWidth = (width - 8f) / 2f
         for (column in 0..1) {
             val band = bands?.optJSONObject(column)
             painter.half(band, if (column == 0) "00:00–12:00" else "12:00–24:00",
-                x + column * (columnWidth + 8f), top, columnWidth, height, stale, currentTime, compact)
+                x + column * (columnWidth + 8f), top, columnWidth, height, currentTime, compact)
         }
     }
 
@@ -77,7 +77,7 @@ internal object WidgetTimeline {
             if (measured > maxWidth) font.textSize *= maxWidth / measured
             canvas.drawText(value, x, baseline, font)
         }
-        fun half(band: JSONObject?, defaultLabel: String, x: Float, top: Float, width: Float, height: Float, stale: Boolean, currentTime: String, compact: Boolean) {
+        fun half(band: JSONObject?, defaultLabel: String, x: Float, top: Float, width: Float, height: Float, currentTime: String, compact: Boolean) {
             val ticksWidth = if (compact) 30f else if (width < 105f) 19f else 23f
             val railX = x + ticksWidth
             val railWidth = if (compact) 5f else if (width < 105f) 6f else 8f
@@ -131,7 +131,9 @@ internal object WidgetTimeline {
                     .put("major", hour % 2 == 0)
                     .put("label", if (hour % 2 == 0) String.format(java.util.Locale.ROOT, "%02d:00", firstHour + hour) else ""))
             }
-            val nowY = if (!stale && band?.isNull("nowPosition") == false)
+            // Rust projects the marker only into today's applicable half.
+            // The age of the schedule has no bearing on the local clock.
+            val nowY = if (band?.isNull("nowPosition") == false)
                 railTop + railHeight * band.optDouble("nowPosition").toFloat() else null
             val axisSize = if(compact)7.5f else 6f
             for (i in 0 until ticks.length()) {

@@ -79,7 +79,11 @@ class PowerWatchPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun flushNotifications(invoke: Invoke) {
         Thread({
-            try { BackgroundBridge.syncAlarms(activity.applicationContext); invoke.resolve(JSObject()) }
+            try {
+                BackgroundBridge.syncAlarms(activity.applicationContext)
+                PowerWatchWidget.updateAll(activity.applicationContext)
+                invoke.resolve(JSObject())
+            }
             catch (_: Exception) { invoke.reject("platform_error") }
         }, "PowerWatch-notifications").start()
     }

@@ -1,5 +1,9 @@
 /** The only user-facing language, including empty states and diagnostics. */
 export const uk = {
+  connection: "Лінія",
+  chooseConnection:
+    "Будинок має кілька ліній. Оберіть свою, щоб закріпити графік.",
+  connectionSwitchFailed: "Не вдалося змінити лінію. Спробуйте ще раз.",
   unsavedTitle: "Незбережені зміни",
   unsavedBody:
     "У формі є незбережені зміни. Продовжити редагування чи закрити без збереження?",
@@ -392,6 +396,21 @@ export const uk = {
   scheduleChanged: "Графік змінено",
   operatorMessageChanged: "Повідомлення оператора електропостачання змінено",
   changesTitle: "Зміни графіка",
+  comparison: {
+    schedule: "Оператор оновив графік відключень.",
+    operator: "Оператор оновив повідомлення за адресою.",
+    queue: "Оператор змінив чергу для цієї адреси.",
+    unchanged: "Графік без змін",
+    fresh: "Нові дані",
+    missing: "Графіка немає",
+    restoration: "Очікуване відновлення",
+    status: "Стан за повідомленням оператора",
+    reported_available: "Світло є",
+    reported_unavailable: "Світла немає",
+    unknown: "Стан не повідомлено",
+    notProvided: "Не вказано",
+    confirm: "Зрозуміло",
+  },
   archiveMissing:
     "Цього дня графік не було збережено. Це не означає відсутність відключень.",
   archivePartial: "Неповні дані або прогноз, отриманий раніше цієї доби.",

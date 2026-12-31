@@ -15,6 +15,23 @@ pub struct SavedAddress {
     #[serde(default = "enabled_by_default")]
     pub notifications_enabled: bool,
 }
+impl SavedAddress {
+    pub fn connection_available(&self) -> bool {
+        self.address
+            .details
+            .as_ref()
+            .is_none_or(|d| {
+                d.base_connection.is_none()
+                    || self
+                        .address
+                        .queue
+                        .as_ref()
+                        .is_some_and(|code| {
+                            d.connections.iter().any(|q| &q.code == code)
+                        })
+            })
+    }
+}
 fn enabled_by_default() -> bool {
     true
 }
@@ -84,6 +101,12 @@ impl AddressBook {
                 .queue
                 .as_ref()
                 .is_some_and(|queue| queue.operator_id != verified.operator.id)
+            || verified
+                .connections
+                .iter()
+                .any(|queue| {
+                    queue.operator_id != verified.operator.id || queue.code.is_empty()
+                })
         {
             return Err(SessionError::InvalidSelection);
         }
@@ -98,8 +121,23 @@ impl AddressBook {
             .details
             .as_mut()
             .ok_or(SessionError::InvalidSelection)?;
-        saved.address.queue = verified
-            .queue
+        let connections = verified.connections;
+        let selected = if connections.len() > 1 {
+            details
+                .selection
+                .as_ref()
+                .and_then(|choice| choice.queue.as_ref())
+                .or(details.queue.as_ref())
+                .filter(|queue| connections.contains(queue))
+                .cloned()
+        } else {
+            verified.queue.clone()
+        };
+        if connections.len() > 1 && details.base_connection.is_none() {
+            details.base_connection = selected.as_ref().map(|queue| queue.code.clone());
+        }
+        details.connections = connections;
+        saved.address.queue = selected
             .as_ref()
             .map(|queue| queue.code.clone())
             .or_else(|| {
@@ -112,7 +150,76 @@ impl AddressBook {
         details.operator = Some(verified.operator);
         details.binding = Some(verified.binding);
         details.catalog = Some(verified.catalog);
-        details.queue = verified.queue;
+        details.queue = selected;
+        Ok(self.state())
+    }
+    pub fn select_connection(
+        &mut self,
+        id: &str,
+        code: &str,
+    ) -> Result<SessionState, SessionError> {
+        let saved = self
+            .state
+            .addresses
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .ok_or(SessionError::AddressNotFound)?;
+        let details = saved
+            .address
+            .details
+            .as_mut()
+            .ok_or(SessionError::InvalidSelection)?;
+        let selected = details
+            .connections
+            .iter()
+            .find(|queue| queue.code == code)
+            .cloned()
+            .ok_or(SessionError::InvalidSelection)?;
+        if details.base_connection.is_none() {
+            details.base_connection = saved
+                .address
+                .queue
+                .clone()
+                .or_else(|| Some(code.into()));
+        }
+        saved.address.queue = Some(selected.code.clone());
+        details.queue = Some(selected.clone());
+        if let Some(choice) = &mut details.selection {
+            choice.queue = Some(selected);
+        }
+        Ok(self.state())
+    }
+    pub fn observe_connections(
+        &mut self,
+        id: &str,
+        connections: &[crate::grid::Queue],
+    ) -> Result<SessionState, SessionError> {
+        let saved = self
+            .state
+            .addresses
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .ok_or(SessionError::AddressNotFound)?;
+        let details = saved
+            .address
+            .details
+            .as_mut()
+            .ok_or(SessionError::InvalidSelection)?;
+        let operator = details
+            .operator
+            .as_ref()
+            .or_else(|| details.selection.as_ref().map(|s| &s.operator))
+            .ok_or(SessionError::InvalidSelection)?;
+        if connections.iter().any(|q| q.operator_id != operator.id || q.code.is_empty())
+        {
+            return Err(SessionError::InvalidSelection);
+        }
+        if !connections.is_empty() {
+            details.connections = connections.to_vec();
+            if connections.len() > 1 && details.base_connection.is_none() {
+                details.base_connection = saved.address.queue.clone();
+            }
+        }
         Ok(self.state())
     }
     pub fn set_address_options(
@@ -207,6 +314,15 @@ impl AddressBook {
             return Err(SessionError::DuplicateAddress);
         }
         let previous = editing_id.map(|id| self.get(id)).transpose()?;
+        if let Some(old) = previous.and_then(|entry| entry.address.details.as_ref())
+            && old.normalized == details.normalized
+            && old.settlement_katottg == details.settlement_katottg
+            && old.selection.as_ref().map(|s| &s.operator.id)
+                == details.selection.as_ref().map(|s| &s.operator.id)
+        {
+            details.connections = old.connections.clone();
+            details.base_connection = old.base_connection.clone();
+        }
         let unchanged = previous
             .and_then(|entry| entry.address.details.as_ref())
             .is_some_and(|value| {

@@ -1,0 +1,10 @@
+[
+  {
+    "operatorId": "ua.dso.dtek-dnem",
+    "oblastId": "UA12000000000090473",
+    "settlementId": "UA12060190090092180",
+    "name": "Данилівка",
+    "streets": ["вул. Тиха"],
+    "reviewedAt": "2026-12-30"
+  }
+]

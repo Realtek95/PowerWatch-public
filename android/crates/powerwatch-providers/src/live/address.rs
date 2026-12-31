@@ -50,6 +50,10 @@ fn street_parts(value: &str) -> (Option<&'static str>, String) {
         .join(" ")
         .to_lowercase();
     for (prefix, kind) in [
+        ("мікрорайон", "microdistrict"),
+        ("мікр", "microdistrict"),
+        ("мкр", "microdistrict"),
+        ("м-р", "microdistrict"),
         ("вулиця", "street"),
         ("вул", "street"),
         ("площа", "square"),
@@ -166,7 +170,8 @@ pub(super) fn supports(operator: &str, settlement: &str) -> bool {
     registry::find(operator).is_some_and(|record| record.yasno.is_some())
         && ((operator == "ua.dso.dtek-kem" && settlement == "UA80000000000093317")
             || (["ua.dso.dtek-dnem", "ua.dso.cek-dnipro"].contains(&operator)
-                && crate::catalog::unique_settlement_name(
+                && crate::catalog::provider_settlement_name(
+                        operator,
                         "UA12000000000090473",
                         settlement,
                     )
@@ -193,7 +198,8 @@ fn scope(
     if !["ua.dso.dtek-dnem", "ua.dso.cek-dnipro"].contains(&operator_id) {
         return Ok(None);
     }
-    let Some(name) = crate::catalog::unique_settlement_name(
+    let Some(name) = crate::catalog::provider_settlement_name(
+        operator_id,
         "UA12000000000090473",
         settlement_id,
     ) else {
@@ -242,6 +248,12 @@ pub fn streets(
     Ok(
         entries
             .into_iter()
+            .filter(|entry| {
+                crate::catalog::restricted_provider_streets(operator_id, settlement_id)
+                    .is_none_or(|allowed| {
+                        allowed.iter().any(|name| same_street(name, &entry.value))
+                    })
+            })
             .take(100)
             .map(|entry| CatalogEntry {
                 id: entry.id.to_string(),
@@ -338,6 +350,7 @@ pub fn confirm(
         _ => return Err(FetchError::InvalidData),
     };
     Ok(Confirmation {
+        connections: queue.clone().into_iter().collect(),
         operator: record.operator.clone(),
         queue,
         catalog: AddressCatalogSelection {

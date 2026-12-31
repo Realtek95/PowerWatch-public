@@ -156,6 +156,14 @@ export function searchAddressCatalog(request: {
 }): Promise<CatalogEntry[]> {
   return isTauri() ? invoke("search_address_catalog", { request }) : readOnly();
 }
+export function searchProviderHouses(request: {
+  operatorId: string;
+  settlementId: string;
+  street: string;
+  query: string;
+}): Promise<{ street: CatalogEntry; items: CatalogEntry[] }> {
+  return isTauri() ? invoke("search_provider_houses", { request }) : readOnly();
+}
 export function previewAddressGroup(request: {
   operatorId: string;
   settlementId: string;
@@ -169,8 +177,19 @@ export function resolveAddressGroup(request: {
   operatorId: string;
   settlementId: string;
   input: AddressInput;
-}): Promise<{ streetId: string; houseId: string; queue: string | null }> {
+}): Promise<{
+  streetId: string;
+  houseId: string;
+  queue: string | null;
+  connections?: string[];
+}> {
   return isTauri() ? invoke("resolve_address_group", { request }) : readOnly();
+}
+export function selectConnection(
+  id: string,
+  code: string,
+): Promise<SessionState> {
+  return isTauri() ? invoke("select_connection", { id, code }) : readOnly();
 }
 export function activateAddress(id: string): Promise<SessionState> {
   return isTauri() ? invoke("activate_address", { id }) : readOnly();

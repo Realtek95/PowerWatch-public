@@ -70,3 +70,48 @@ pub fn unique_settlement_name(oblast_id: &str, settlement_id: &str) -> Option<St
         .count() == 1)
         .then_some(name)
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderLocality {
+    operator_id: String,
+    oblast_id: String,
+    settlement_id: String,
+    name: String,
+    streets: Vec<String>,
+}
+fn locality_links() -> &'static [ProviderLocality] {
+    static DATA: OnceLock<Vec<ProviderLocality>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_str(
+                include_str!("../../../assets/data/provider-localities.json"),
+            )
+            .expect("validated provider locality links")
+    })
+}
+/// Reviewed links apply only to explicitly checked streets. Other homonyms
+/// remain unresolved; a name-only source cannot establish their community.
+pub fn provider_settlement_name(
+    operator: &str,
+    oblast: &str,
+    settlement: &str,
+) -> Option<String> {
+    unique_settlement_name(oblast, settlement)
+        .or_else(|| {
+            locality_links()
+                .iter()
+                .find(|link| {
+                    link.operator_id == operator && link.oblast_id == oblast
+                        && link.settlement_id == settlement
+                })
+                .map(|link| link.name.clone())
+        })
+}
+pub fn restricted_provider_streets(
+    operator: &str,
+    settlement: &str,
+) -> Option<&'static [String]> {
+    locality_links()
+        .iter()
+        .find(|link| link.operator_id == operator && link.settlement_id == settlement)
+        .map(|link| link.streets.as_slice())
+}

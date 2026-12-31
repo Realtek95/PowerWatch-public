@@ -280,20 +280,31 @@ impl Store {
         now: DateTime<Utc>,
     ) -> Result<ArchiveView> {
         self.reconcile(now)?;
-        let raw: Vec<(String, String, bool)> = self
+        let mut connection_keys = std::collections::HashSet::new();
+        for saved in self.load_book()?.state().addresses {
+            if let Some(details) = &saved.address.details {
+                for queue in &details.connections {
+                    let mut line = saved.clone();
+                    line.address.queue = Some(queue.code.clone());
+                    connection_keys.insert(crate::address_key(&line));
+                }
+            }
+        }
+        let raw: Vec<(String, String, u8)> = self
             .conn
             .prepare(
-                "SELECT a.key,a.address_json,a.retired FROM addresses a WHERE a.retired=0 OR NOT EXISTS(SELECT 1 FROM addresses current WHERE current.local_id=a.local_id AND current.retired=0) ORDER BY a.retired,a.key",
+                "SELECT a.key,a.address_json,CASE WHEN a.retired=0 THEN 0 WHEN NOT EXISTS(SELECT 1 FROM addresses current WHERE current.local_id=a.local_id AND current.retired=0) THEN 1 ELSE 2 END FROM addresses a ORDER BY a.retired,a.key",
             )?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, u8>(2)?)))?
             .collect::<std::result::Result<_, _>>()?;
         let addresses: Vec<_> = raw
             .into_iter()
+            .filter(|(key, _, state)| *state != 2 || connection_keys.contains(key))
             .map(|(key, json, retired)| {
                 Ok(HistoryAddress {
+                    retired: retired == 1 && !connection_keys.contains(&key),
                     key,
                     address: decode(&json)?,
-                    retired,
                 })
             })
             .collect::<Result<_>>()?;

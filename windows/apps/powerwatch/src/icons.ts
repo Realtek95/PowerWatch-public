@@ -12,6 +12,9 @@ const paths = {
   chevron: '<path d="m9 5 7 7-7 7"/>',
   calendar:
     '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6M17 2v6M3 11h18"/>',
+  calendarSync:
+    '<path d="M9 21H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4M7 2v5M17 2v5M3 10h12M13 16a5 5 0 0 1 8-2l1 1m0-3v3h-3m3 4a5 5 0 0 1-8 2l-1-1m0 3v-3h3"/>',
+  swap: '<path d="M5 7h16l-4-4m4 4-4 4M19 17H3l4 4m-4-4 4-4"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
   history: '<path d="M3 3v6h6M3 9a9 9 0 1 1 1 9"/><path d="M12 7v5l3 2"/>',
   chart: '<path d="M5 20v-6M12 20V8M19 20V3"/>',

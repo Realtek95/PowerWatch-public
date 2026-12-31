@@ -234,7 +234,7 @@ impl Store {
                 .iter()
                 .find(|saved| {
                     address_key(saved) == record.plan.address_key
-                        && saved.notifications_enabled
+                        && saved.notifications_enabled && saved.connection_available()
                 });
             if !prefs.allows_plan(&record.plan) || address.is_none() {
                 self.set_notification_state(&record.plan.key, "cancelled", now)?;
@@ -287,7 +287,7 @@ impl Store {
                 .iter()
                 .find(|saved| {
                     address_key(saved) == record.plan.address_key
-                        && saved.notifications_enabled
+                        && saved.notifications_enabled && saved.connection_available()
                 });
             if !prefs.allows_plan(&record.plan) || saved.is_none() {
                 rejection = Some("cancelled");

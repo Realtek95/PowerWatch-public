@@ -1,5 +1,6 @@
 import "./compat";
 import "./style.css";
+import "./components/change-details.css";
 import { uk } from "./strings";
 import { icon, type IconName } from "./icons";
 import {
@@ -10,9 +11,11 @@ import {
   formatRange,
   formatTime,
   formatMoment,
+  scheduleDate,
 } from "./format";
 import {
   activateAddress,
+  selectConnection,
   completeOnboarding,
   deleteAddress,
   errorCode as commandErrorCode,
@@ -52,6 +55,7 @@ import {
 } from "./components/diagnostics";
 import { retainFocus } from "./components/focus";
 import { timelineMarkup, updateTimelineClock } from "./components/timeline";
+import { connectionsMarkup } from "./components/connections";
 import { MonitoringSettingsForm } from "./components/monitoring-settings";
 import {
   toggle,
@@ -63,9 +67,9 @@ import {
   archiveMarkup,
   statisticsMarkup,
   changesMarkup,
-  changeDetails,
   currentChangesMarkup,
 } from "./components/history";
+import { changeDetails } from "./components/change-details";
 import type {
   AppInfo,
   Dashboard,
@@ -138,6 +142,7 @@ let runtime: RuntimeInfo = {
 let clockAnchor = Date.now();
 let lastAttempt: string | null = null;
 let projecting = false;
+let projectionRequested = false;
 let projectionExpired = false;
 let archiveView: ArchiveView | null = null;
 let archiveDate: string | null = null;
@@ -153,11 +158,30 @@ function errorMessage(): string {
   return errorCode ? uk.errors[errorCode] : "";
 }
 
-function scheduleMarkup(value: Dashboard, archiveMode = false): string {
-  const bands = timelineMarkup(value);
-  return `<section class="card schedule-card" aria-labelledby="schedule-title">
+function scheduleMarkup(value: Dashboard | null, archiveMode = false): string {
+  const date =
+    archiveMode && value
+      ? value.selectedDay.date
+      : scheduleDate(currentNow(), dayOffset);
+  const address =
+    value?.snapshot.address ??
+    session?.addresses.find((entry) => entry.id === addressId)?.address;
+  const heading = `<section class="card schedule-card" aria-labelledby="schedule-title">
     <div class="section-heading"><h2 id="schedule-title">${icon("calendar")}${uk.schedule}</h2>${archiveMode ? "" : `<div class="day-tabs" role="group" aria-label="${uk.schedule}">${[uk.today, uk.tomorrow].map((name, i) => `<button data-day="${i}" aria-pressed="${dayOffset === i}" class="${dayOffset === i ? "selected" : ""}">${name}</button>`).join("")}</div>`}</div>
-    <div class="schedule-toolbar"><span>${html(formatDate(value.selectedDay.date))}</span><div class="view-tabs"><button data-mode="scale" aria-pressed="${mode === "scale"}">${uk.scale}</button><button data-mode="list" aria-pressed="${mode === "list"}">${uk.list}</button></div></div>
+    <div class="schedule-toolbar"><span>${html(formatDate(date))}</span><div class="view-tabs"><button data-mode="scale" aria-pressed="${mode === "scale"}">${uk.scale}</button><button data-mode="list" aria-pressed="${mode === "list"}">${uk.list}</button></div></div>
+    ${archiveMode || !address ? "" : connectionsMarkup(address)}`;
+  if (!value || value.selectedDay.date !== date) {
+    const message = refreshQueued
+      ? uk.refreshQueued
+      : loading || (projecting && !projectionExpired)
+        ? uk.loading
+        : errorCode && !projectionExpired
+          ? errorMessage()
+          : uk.projectionExpired;
+    return `${heading}<p class="notice" role="status">${html(message)}</p></section>`;
+  }
+  const bands = timelineMarkup(value);
+  return `${heading}
     ${value.clockChange ? `<p class="notice">${uk.clockChange}</p>` : ""}
     ${
       mode === "scale"
@@ -281,24 +305,7 @@ function applySession(value: SessionState): void {
   render();
   if (value.onboardingComplete && addressId) {
     void loadArchive();
-    const version = requestVersion;
-    if (runtime.localProjection)
-      void projectDashboard(addressId, dayOffset)
-        .then((result) => {
-          if (version !== requestVersion) return;
-          refreshCurrentChanges(result);
-          data = result;
-          refreshQueued = !!result.refreshPending;
-          errorCode = (result.lastCheckError as keyof typeof uk.errors) ?? null;
-          receivedAt = performance.now();
-          render();
-        })
-        .catch((error: unknown) => {
-          if (commandErrorCode(error) === "refresh_queued") {
-            refreshQueued = true;
-            render();
-          }
-        });
+    if (runtime.localProjection) void updateProjection(true);
     else void load();
   }
 }
@@ -369,7 +376,6 @@ function render(): void {
   const event = value ? eventCopy(value, currentNow(), degraded) : null;
   shell.innerHTML = `<header class="app-header"><div class="brand"><div class="brand-icon">${icon("zap")}</div><div><h1>PowerWatch</h1><p>${uk.tagline}</p></div></div><div class="header-actions"><button class="icon-button" data-action="help" aria-label="${uk.helpTitle}" title="${uk.helpTitle}">${icon("help")}</button><button class="icon-button" data-action="notifications" aria-label="${uk.notifications}">${icon("bell")}</button><button class="icon-button ${refreshBusy ? "is-loading" : ""}" data-action="refresh" aria-label="${uk.refresh}" ${refreshBusy || !session?.onboardingComplete ? "disabled" : ""}>${icon("refresh")}</button></div></header>
     <main${motion}><div id="update-status-surface">${updateBanner(updateFlow.state, runtime.platform)}</div><div ${page === "help" ? "hidden" : ""}><div id="notification-permission-notice">${permissionMarkup()}</div><div class="context-strip">${icon("info")}<span>${uk.liveHint}</span><span class="current-time"><b data-clock>${value ? formatTime(currentNow()) : "—"}</b></span></div>
-    ${projectionExpired ? `<p class="notice" role="status">${uk.projectionExpired}</p>` : ""}
     ${value && value.freshness.status !== "current" ? `<p class="notice" role="status"><strong>${value.freshness.status === "clock_mismatch" ? uk.clockMismatch : uk.staleData}.</strong> ${uk.staleHint}</p>` : ""}
     ${address && session?.onboardingComplete ? `<button class="address-card" data-page="addresses" aria-label="${uk.chooseAddress}">${icon("pin", "address-pin")}<span class="address-text"><small>${html(address.label)}</small><strong>${html(address.settlement)}</strong><span>${html(address.street)}, ${html(address.house)}</span></span><span class="queue-block">${icon("layers")}<span><small>${uk.queue}</small><b>${html(address.queue ?? "—")}</b></span></span>${icon("chevron", "address-chevron")}</button>` : ""}
     </div>
@@ -398,7 +404,7 @@ function render(): void {
                     : page === "settings"
                       ? settingsMarkup()
                       : !value
-                        ? `<section class="card loading-card" role="status">${refreshQueued ? uk.refreshQueued : errorCode ? html(errorMessage()) : uk.loading}</section>`
+                        ? scheduleMarkup(null)
                         : `
       ${
         page === "home"
@@ -584,13 +590,10 @@ async function load(): Promise<void> {
     } else
       errorCode =
         code in uk.errors ? (code as keyof typeof uk.errors) : "internal_error";
-    // Keep the controls aligned with the retained trusted snapshot on failure.
-    if (data) {
-      dayOffset = data.selectedDay.date === data.snapshot.days[0]?.date ? 0 : 1;
-    }
   } finally {
     if (version === requestVersion) {
       loading = false;
+      if (projectionRequested) void updateProjection(true);
       render();
       if (
         page === originPage &&
@@ -636,7 +639,11 @@ window.addEventListener("powerwatch-back", (event) => {
     closeHelp();
   }
 });
-function showDialog(title: string, content: string): void {
+function showDialog(
+  title: string,
+  content: string,
+  comparisonCaption?: string,
+): void {
   ++dialogVersion;
   addressWizard?.dispose();
   addressWizard = null;
@@ -647,6 +654,10 @@ function showDialog(title: string, content: string): void {
   if (!dialog || !heading || !body) return;
   if (!dialog.open) dialogFocus = retainFocus(shell);
   heading.textContent = title;
+  dialog.classList.toggle("comparison-dialog", !!comparisonCaption);
+  if (comparisonCaption) {
+    heading.innerHTML = `<span class="comparison-symbol">${icon("calendarSync")}</span><span>${html(title)}<small>${html(comparisonCaption)}</small></span>`;
+  }
   body.innerHTML = content;
   body.scrollTop = 0;
   dialog.setAttribute("aria-labelledby", "dialog-title");
@@ -721,20 +732,21 @@ function tick(): void {
     void updateProjection();
 }
 
-async function updateProjection(): Promise<void> {
-  if (
-    !session?.onboardingComplete ||
-    !addressId ||
-    loading ||
-    projecting ||
-    !runtime.localProjection
-  )
+async function updateProjection(requested = false): Promise<void> {
+  if (!session?.onboardingComplete || !addressId || !runtime.localProjection)
     return;
+  // Coalesce user changes during a local read or a manual refresh. Timer
+  // ticks never enqueue further work and switching days never polls a source.
+  if (projecting || loading) {
+    if (requested) projectionRequested = true;
+    return;
+  }
+  projectionRequested = false;
   projecting = true;
   const version = requestVersion;
   try {
     const result = await projectDashboard(addressId, dayOffset);
-    if (version !== requestVersion) return;
+    if (version !== requestVersion || projectionRequested) return;
     refreshCurrentChanges(result);
     data = result;
     refreshQueued = !!result.refreshPending;
@@ -742,7 +754,7 @@ async function updateProjection(): Promise<void> {
     receivedAt = performance.now();
     errorCode = (result.lastCheckError as keyof typeof uk.errors) ?? null;
   } catch (error) {
-    if (version === requestVersion) {
+    if (version === requestVersion && !projectionRequested) {
       if (commandErrorCode(error) === "refresh_queued") {
         refreshQueued = true;
         errorCode = null;
@@ -754,6 +766,7 @@ async function updateProjection(): Promise<void> {
     }
   } finally {
     projecting = false;
+    if (projectionRequested) void updateProjection(true);
     if (version === requestVersion) render();
   }
 }
@@ -802,13 +815,19 @@ app.addEventListener("click", (event) => {
     const record = archiveView?.changes.find(
       (item) => item.id === Number(button.dataset.change),
     );
-    if (record) showDialog(uk.changesTitle, changeDetails(record));
+    if (record) {
+      const date = button.closest(".current-changes")
+        ? data?.selectedDay.date
+        : undefined;
+      const details = changeDetails(record, date);
+      showDialog(uk.changesTitle, details.content, details.caption);
+    }
   }
   if (button.dataset.day) {
     dayOffset = Number(button.dataset.day);
-    ++requestVersion;
     projectionExpired = false;
-    void updateProjection();
+    void updateProjection(true);
+    render();
   }
   if (button.dataset.mode) {
     mode = button.dataset.mode as "scale" | "list";
@@ -910,6 +929,17 @@ app.addEventListener("click", (event) => {
       break;
     case "refresh":
       void load();
+      break;
+    case "select-connection":
+      if (addressId && button.dataset.code) {
+        button.disabled = true;
+        void selectConnection(addressId, button.dataset.code)
+          .then(applySession)
+          .catch(() => {
+            button.disabled = false;
+            showDialog(uk.connection, `<p>${uk.connectionSwitchFailed}</p>`);
+          });
+      }
       break;
     case "notifications":
       showDialog(uk.notificationJournal, `<p>${uk.loading}</p>`);

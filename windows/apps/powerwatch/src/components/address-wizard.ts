@@ -9,6 +9,7 @@ import {
   getAddressLookupSupport,
   getOperatorGroups,
   searchAddressCatalog,
+  searchProviderHouses,
   previewAddressGroup,
   resolveAddressGroup,
   saveManualAddress,
@@ -29,6 +30,7 @@ type CatalogApi = {
   lookupSupport: typeof getAddressLookupSupport;
   groups: typeof getOperatorGroups;
   search: typeof searchAddressCatalog;
+  providerHouses?: typeof searchProviderHouses;
   previewGroup: typeof previewAddressGroup;
   resolveGroup: typeof resolveAddressGroup;
   save: typeof saveManualAddress;
@@ -41,6 +43,7 @@ const api: CatalogApi = {
   lookupSupport: getAddressLookupSupport,
   groups: getOperatorGroups,
   search: searchAddressCatalog,
+  providerHouses: searchProviderHouses,
   previewGroup: previewAddressGroup,
   resolveGroup: resolveAddressGroup,
   save: saveManualAddress,
@@ -67,6 +70,7 @@ export class AddressWizard {
   private groupOptions: CatalogEntry[] = [];
   private groupRevision = 0;
   private matchedGroup: string | null | undefined;
+  private connectionChoiceRequired = false;
   private resolvingGroup = false;
   private readonly groupNote = document.createElement("p");
   private readonly detectGroup = document.createElement("button");
@@ -183,6 +187,13 @@ export class AddressWizard {
           this.cancelLookup();
           const country = this.countryHouses.get(entry.id);
           if (country) {
+            if (country.sourceStreetId) {
+              const name = this.street.input.value;
+              this.street.setSuggestions([
+                { id: country.sourceStreetId, name },
+              ]);
+              this.street.select(country.sourceStreetId);
+            }
             this.building.value = country.building ?? "";
             this.postcode.textContent = country.postcode
               ? `${uk.postcode}: ${country.postcode}`
@@ -228,7 +239,7 @@ export class AddressWizard {
     choiceNote.setAttribute("aria-live", "polite");
     choiceNote.textContent = uk.queueChoiceNote;
     this.detectGroup.type = "button";
-    this.detectGroup.className = "text-button";
+    this.detectGroup.className = "secondary-button detect-group-button";
     this.detectGroup.textContent = uk.detectGroup;
     this.detectGroup.addEventListener("click", () => void this.resolveGroup());
     for (const [field, limit] of [
@@ -499,6 +510,7 @@ export class AddressWizard {
     }
   }
   private clearGroup(): void {
+    this.connectionChoiceRequired = false;
     this.matchedGroup = undefined;
     this.groupNote.textContent = uk.queueChoiceNote;
     this.group.setOptions(
@@ -594,26 +606,11 @@ export class AddressWizard {
     this.updateSave();
     this.groupNote.textContent = uk.groupChecking;
     try {
-      const street = this.street.value,
-        house = this.house.value;
-      const ids = street && house && !street.id.startsWith("geo:");
-      const match = ids
-        ? {
-            streetId: street.id,
-            houseId: house.id,
-            queue: await this.catalog.previewGroup({
-              operatorId: operator.id,
-              settlementId: city.id,
-              streetId: street.id,
-              houseId: house.id,
-              input,
-            }),
-          }
-        : await this.catalog.resolveGroup({
-            operatorId: operator.id,
-            settlementId: city.id,
-            input,
-          });
+      const match = await this.catalog.resolveGroup({
+        operatorId: operator.id,
+        settlementId: city.id,
+        input,
+      });
       if (revision !== this.lookupRevision) return;
       // Source IDs stay separate from the original text and are checked again
       // in Rust on save. A geographic row ID can never stand in for them.
@@ -621,7 +618,18 @@ export class AddressWizard {
       this.street.select(match.streetId);
       this.house.setSuggestions([{ id: match.houseId, name: input.house }]);
       this.house.select(match.houseId);
-      this.applyMatchedGroup(match.queue);
+      if ((match.connections?.length ?? 0) > 1) {
+        this.connectionChoiceRequired = true;
+        this.matchedGroup = undefined;
+        this.group.setOptions(
+          match.connections!.map((code, index) => ({
+            id: code,
+            name: `${uk.connection} ${index + 1} · ${code}`,
+          })),
+        );
+        this.groupNote.textContent = uk.chooseConnection;
+        this.updateSave();
+      } else this.applyMatchedGroup(match.queue);
     } catch {
       if (revision === this.lookupRevision)
         this.groupNote.textContent = uk.groupLookupFailed;
@@ -680,7 +688,7 @@ export class AddressWizard {
           // Offline suggestions are useful immediately. Only an empty local
           // result needs the operator's network catalog.
           let local: Awaited<ReturnType<CatalogApi["country"]>> | null = null;
-          if (kind === "street" || streetId?.startsWith("geo:")) {
+          if (kind === "street" || streetId) {
             try {
               local = await this.catalog.country({
                 oblastId: oblast.id,
@@ -696,6 +704,29 @@ export class AddressWizard {
           if (revision !== this.lookupRevision) return;
           if (local) this.geographicVersion = local.version;
           let items: CatalogEntry[] = local?.items ?? [];
+          if (
+            !items.length &&
+            kind === "house" &&
+            streetId?.startsWith("geo:") &&
+            operator &&
+            this.catalog.providerHouses
+          ) {
+            const originalStreet = this.street.input.value;
+            const found = await this.catalog.providerHouses({
+              operatorId: operator.id,
+              settlementId: city.id,
+              street: originalStreet,
+              query,
+            });
+            if (revision !== this.lookupRevision) return;
+            if (found.items.length) {
+              this.street.setSuggestions([
+                { id: found.street.id, name: originalStreet },
+              ]);
+              this.street.select(found.street.id);
+              items = found.items;
+            }
+          }
           if (!items.length && operator && !streetId?.startsWith("geo:"))
             items = await this.catalog.search({
               operatorId: operator.id,
@@ -744,6 +775,7 @@ export class AddressWizard {
   }
   private valid(): boolean {
     return (
+      (!this.connectionChoiceRequired || !!this.group.value) &&
       (!this.operator.input.value.trim() || !!this.operator.value) &&
       (!this.district.input.value.trim() || !!this.district.value) &&
       (!this.community.input.value.trim() || !!this.community.value) &&
@@ -814,13 +846,16 @@ export class AddressWizard {
       const state = await this.catalog.save({
         ...(this.geographic() ? { geographic: this.geographic() } : {}),
         streetId:
+          this.operator.value &&
           !this.street.value?.id.startsWith("geo:") &&
           !this.building.value.trim() &&
           this.house.value
             ? (this.street.value?.id ?? null)
             : null,
         houseId:
+          this.operator.value &&
           !this.house.value?.id.startsWith("geo:") &&
+          !this.street.value?.id.startsWith("geo:") &&
           !this.building.value.trim() &&
           this.street.value
             ? (this.house.value?.id ?? null)

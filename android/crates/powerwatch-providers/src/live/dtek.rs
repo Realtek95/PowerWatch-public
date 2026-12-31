@@ -54,6 +54,7 @@ impl ForecastCache {
     }
 }
 pub struct AddressReport {
+    pub connections: Vec<Queue>,
     pub binding: ProviderAddressId,
     pub catalog: AddressCatalogSelection,
     pub queue: Option<Queue>,
@@ -87,7 +88,8 @@ struct House {
     cek: Option<bool>,
 }
 pub fn supports(operator: &str, settlement: &str) -> bool {
-    operator == OPERATOR && catalog::unique_settlement_name(OBLAST, settlement).is_some()
+    operator == OPERATOR
+        && catalog::provider_settlement_name(operator, OBLAST, settlement).is_some()
 }
 fn source_id(parts: &[&str]) -> String {
     let bytes = serde_json::to_vec(parts).expect("string tuple serialization");
@@ -317,7 +319,7 @@ impl Dtek {
         session: &'a Session,
         settlement: &str,
     ) -> Result<(&'a str, &'a [String]), FetchError> {
-        let name = catalog::unique_settlement_name(OBLAST, settlement)
+        let name = catalog::provider_settlement_name(OPERATOR, OBLAST, settlement)
             .ok_or(FetchError::InvalidData)?;
         let cities: Vec<_> = session
             .streets
@@ -358,6 +360,12 @@ impl Dtek {
                 .filter(|street| {
                     !street.is_empty() && street.chars().count() <= 200
                         && super::address::street_suggestion_matches(street, &query)
+                        && catalog::restricted_provider_streets(operator, settlement)
+                            .is_none_or(|allowed| {
+                                allowed
+                                    .iter()
+                                    .any(|name| super::address::same_street(name, street))
+                            })
                 })
                 .take(100)
                 .map(|street| powerwatch_core::model::CatalogEntry {
@@ -376,6 +384,15 @@ impl Dtek {
         now: DateTime<Utc>,
     ) -> Result<(String, String, Response, DateTime<Utc>), FetchError> {
         let now = now.max(Utc::now());
+        if catalog::restricted_provider_streets(operator, settlement)
+            .is_some_and(|allowed| {
+                !allowed
+                    .iter()
+                    .any(|name| super::address::same_street(name, street_text))
+            })
+        {
+            return Err(FetchError::InvalidData);
+        }
         if !supports(operator, settlement) || street_text.chars().count() > 200
             || street_text.chars().any(char::is_control)
         {
@@ -384,9 +401,16 @@ impl Dtek {
         let mut slot = self.session.lock().map_err(|_| FetchError::Network)?;
         let session = Self::session(&mut slot, http, now)?;
         let (city, streets) = Self::city(session, settlement)?;
+        let exact = streets.iter().find(|street| street.as_str() == street_text);
         let matches: Vec<_> = streets
             .iter()
-            .filter(|street| super::address::same_street(street, street_text))
+            .filter(|street| {
+                exact
+                    .map_or_else(
+                        || super::address::same_street(street, street_text),
+                        |exact| *street == exact,
+                    )
+            })
             .collect();
         let [street] = matches.as_slice() else {
             return Err(FetchError::InvalidData);
@@ -618,8 +642,10 @@ fn parse_response(
         status: EvidenceStatus::Verified,
         content_hash: None,
     };
-    let internal_queue = if let [code] = record.sub_type_reason.as_slice() {
-        code.strip_prefix("GPV")
+    let mut connections = Vec::new();
+    for code in &record.sub_type_reason {
+        let parsed = code
+            .strip_prefix("GPV")
             .and_then(|value| {
                 let (group, subgroup) = value.split_once('.')?;
                 if group.parse::<u16>().ok()? == 0 || subgroup.parse::<u16>().ok()? == 0
@@ -630,7 +656,23 @@ fn parse_response(
                     operator_id: OPERATOR.into(),
                     code: value.into(),
                 })
-            })
+            });
+        if let Some(queue) = parsed && !connections.contains(&queue) {
+            connections.push(queue);
+        }
+    }
+    if record.sub_type_reason.len() > 1
+        && connections.len()
+            < record
+                .sub_type_reason
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+    {
+        return Err(FetchError::InvalidData);
+    }
+    let internal_queue = if connections.len() == 1 {
+        connections.first().cloned()
     } else {
         None
     };
@@ -684,6 +726,7 @@ fn parse_response(
         (Some(event), Some(reason), expected)
     };
     Ok(AddressReport {
+        connections,
         catalog: AddressCatalogSelection {
             provider_id: PROVIDER.into(),
             street_id: street_id(city, street),

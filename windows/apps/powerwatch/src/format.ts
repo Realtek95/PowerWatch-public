@@ -45,6 +45,18 @@ export function formatTime(value: string | number): string {
 export function formatDate(value: string): string {
   return dateFormatter.format(new Date(`${value}T12:00:00Z`));
 }
+
+// Add calendar days, not 24-hour periods across a Kyiv clock change.
+export function scheduleDate(now: number, offset: number): string {
+  const parts = momentFormatter.formatToParts(new Date(now));
+  const field = (type: string) =>
+    Number(parts.find((p) => p.type === type)?.value);
+  return new Date(
+    Date.UTC(field("year"), field("month") - 1, field("day") + offset),
+  )
+    .toISOString()
+    .slice(0, 10);
+}
 export function formatDuration(seconds: number): string {
   const minutes = Math.max(0, Math.floor(seconds / 60));
   if (seconds <= 0) return `0 ${uk.minute}`;

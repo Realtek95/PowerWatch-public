@@ -4,7 +4,6 @@ mod network;
 pub mod widget;
 use chrono::{DateTime, TimeDelta, Utc};
 pub use network::configure_http_policy;
-use powerwatch_notifications::plan_with_reference;
 use powerwatch_providers::{SnapshotSource, live::service::LiveScheduleSource};
 use powerwatch_storage::{StorageError, Store, address_key};
 use serde::Serialize;
@@ -145,12 +144,9 @@ pub fn tick_with_source(
             });
         }
         let started = std::time::Instant::now();
-        let previous = store.forecast_context(&key, now)?;
-        let fetched = if manual.is_some() {
-            source.refresh_for(&saved.address, now, previous.as_ref())
-        } else {
-            source.snapshot_for(&saved.address, now, previous.as_ref())
-        };
+        let previous = store.connection_contexts(saved, now)?;
+        let fetched = source
+            .snapshots_for(&saved.address, now, &previous, manual.is_some());
         let finished = now
             + TimeDelta::from_std(started.elapsed())
                 .map_err(|_| StorageError::InvalidTime)?;
@@ -160,7 +156,14 @@ pub fn tick_with_source(
                 .addresses
                 .iter()
                 .any(|entry| {
-                    entry.id == saved.id && address_key(entry) == key
+                    entry.id == saved.id
+                        && (address_key(entry) == key
+                            || (entry.address.id == saved.address.id
+                                && entry
+                                    .address
+                                    .details
+                                    .as_ref()
+                                    .is_some_and(|d| d.base_connection.is_some())))
                         && (entry.monitoring_enabled || manual.is_some())
                 })
         {
@@ -178,30 +181,18 @@ pub fn tick_with_source(
             });
         }
         let error = match fetched {
-            Ok(mut snapshot) => {
-                snapshot.address.label = saved.address.label.clone();
-                let previous = store.cached(&key)?;
-                let mut prefs = store.notification_preferences()?;
-                prefs.enabled
-                    &= latest
-                        .addresses
-                        .iter()
-                        .find(|entry| entry.id == saved.id)
-                        .is_some_and(|entry| entry.notifications_enabled);
-                let reference = store.notification_reference(&key)?;
-                let plans = plan_with_reference(
-                    &key,
-                    &saved.id,
-                    &snapshot,
-                    previous.as_ref(),
-                    reference.as_ref(),
-                    finished,
-                    session.check_interval_minutes,
-                    &prefs,
-                )?;
-                let issue = snapshot.forecast_error.clone();
-                store.ingest_with_plans(&key, snapshot, finished, Some(&plans))?;
-                issue
+            Ok(snapshots) => {
+                match store
+                    .ingest_connections(
+                        &saved.id,
+                        snapshots,
+                        finished,
+                        session.check_interval_minutes,
+                    )?
+                {
+                    Some(snapshot) => snapshot.forecast_error,
+                    None => Some("source_unavailable".into()),
+                }
             }
             Err(error) => Some(error.code().to_owned()),
         };
@@ -221,7 +212,12 @@ pub fn tick_with_source(
         } else {
             due
         };
-        store.complete_poll(&key, finished, due, error.as_deref())?;
+        let current = store.load_book()?;
+        let current_key = current
+            .get(&saved.id)
+            .map(address_key)
+            .unwrap_or_else(|_| key.clone());
+        store.complete_poll(&current_key, finished, due, error.as_deref())?;
         Ok(TickResult {
             checked: Some(saved.id.clone()),
             next_delay_seconds: powerwatch_core::monitoring::ADDRESS_PAUSE_SECONDS as u64,
